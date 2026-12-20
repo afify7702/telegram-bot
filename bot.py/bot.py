@@ -110,4 +110,4 @@ def reply_result(chat_id, search_text, mode):
     if not link and not surah:
         lines.append("ملقيتش التلاوة في قناة الشيخ")
     lines.append("قناته:")
-    lines.append("https://www.youtube.com/@mohoob"(
+    lines.append("https://www.youtube.com/@mohoob")
