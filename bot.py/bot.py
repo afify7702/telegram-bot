@@ -41,8 +41,8 @@ VERSES = {
     "مريم": "سورة مريم",
 }
 
-def get_surah(audio_text):
-    norm = normalize(audio_text)
+def get_surah(txt):
+    norm = normalize(txt)
     for v, s in VERSES.items():
         if normalize(v) in norm:
             return s
@@ -80,20 +80,27 @@ def search_channel(query):
         print("SEARCH FAIL:", e)
     return None
 
-def reply_result(chat_id, audio_text):
-    if not audio_text:
-        bot.send_message(chat_id, "معرفتش أسمع الفيديو")
-        return
-    norm = normalize(audio_text)
+def get_title(url):
+    try:
+        r = subprocess.run(["yt-dlp", "--get-title", "--no-warnings", url], capture_output=True, text=True, timeout=30)
+        return r.stdout.strip()
+    except Exception:
+        return ""
+
+def reply_result(chat_id, search_text, mode):
+    surah = get_surah(search_text)
+    norm = normalize(search_text)
     words = norm.split()[:8]
     query = " ".join(words)
     link = search_channel(query)
-    surah = get_surah(audio_text)
     lines = []
     lines.append("الشيخ محمد عبادة فقط")
     lines.append("")
-    lines.append("سمعت فيها:")
-    lines.append(audio_text[:80])
+    if mode == "audio":
+        lines.append("سمعت جزء منه:")
+    else:
+        lines.append("عنوان الفيديو:")
+    lines.append(search_text[:80])
     lines.append("")
     if link:
         lines.append("نفس التلاوة بالظبط:")
@@ -124,7 +131,7 @@ def start(message):
             json.dump(users, f)
     txt = "بوت الشيخ محمد عبادة فقط\n"
     txt = txt + "ابعت فيديو او لينك من اي موقع\n"
-    txt = txt + "وهجيبلك نفس التلاوة + السورة كاملة"
+    txt = txt + "هسمع جزء منه واجيبلك نفس التلاوة"
     bot.reply_to(message, txt)
 
 @bot.message_handler(commands=['stats'])
@@ -142,7 +149,7 @@ def stats(message):
 
 @bot.message_handler(content_types=['video', 'document', 'audio', 'voice'])
 def handle_file(message):
-    bot.reply_to(message, "وصلني الفيديو، بسمعه...")
+    bot.reply_to(message, "وصلني الفيديو، بسمع جزء منه...")
     try:
         if message.video:
             fi = bot.get_file(message.video.file_id)
@@ -155,14 +162,25 @@ def handle_file(message):
         data = bot.download_file(fi.file_path)
         with open("input_video.mp4", "wb") as f:
             f.write(data)
+        # خد صورة من الفيديو - شكل الشيخ
+        subprocess.run(["ffmpeg", "-y", "-ss", "5", "-i", "input_video.mp4", "-vframes", "1", "frame.jpg"], capture_output=True, timeout=30)
+        if os.path.exists("frame.jpg"):
+            try:
+                with open("frame.jpg", "rb") as ph:
+                    bot.send_photo(message.chat.id, ph, caption="شكل الشيخ في الفيديو اللي بعته")
+            except Exception:
+                pass
         subprocess.run(["ffmpeg", "-y", "-i", "input_video.mp4", "-t", "40", "audio.mp3"], capture_output=True, timeout=60)
         audio_text = transcribe_mp3("audio.mp3")
-        for fp in ["input_video.mp4", "audio.mp3"]:
+        for fp in ["input_video.mp4", "audio.mp3", "frame.jpg"]:
             try:
                 os.remove(fp)
             except Exception:
                 pass
-        reply_result(message.chat.id, audio_text)
+        if audio_text:
+            reply_result(message.chat.id, audio_text, "audio")
+        else:
+            bot.send_message(message.chat.id, "معرفتش أسمع، ابعت اسم الآية")
     except Exception as e:
         print("FILE FAIL:", e)
         bot.reply_to(message, "حصل مشكلة وانا بسمع الفيديو")
@@ -173,10 +191,15 @@ def handle_link(message):
     if 'http' not in text:
         bot.reply_to(message, "ابعت لينك او فيديو")
         return
-    bot.reply_to(message, "بحمل اللينك وبسمع الفيديو...")
+    bot.reply_to(message, "بحمل اللينك وبسمع جزء منه...")
     try:
         try:
             os.remove("audio.mp3")
+        except Exception:
+            pass
+        # خد صورة من الفيديو - شكل الشيخ
+        try:
+            subprocess.run(["yt-dlp", "--get-thumbnail", "--no-warnings", text], capture_output=True, text=True, timeout=30)
         except Exception:
             pass
         cmd = ["yt-dlp", "-x", "--audio-format", "mp3"]
@@ -185,21 +208,4 @@ def handle_link(message):
         cmd.append("--download-sections")
         cmd.append("*00:00:00-00:00:40")
         cmd.append("-o")
-        cmd.append("audio.%(ext)s")
-        cmd.append("--no-warnings")
-        cmd.append(text)
-        subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-        if not os.path.exists("audio.mp3"):
-            bot.reply_to(message, "اللينك مقفول او خاص، ابعت الفيديو نفسه")
-            return
-        audio_text = transcribe_mp3("audio.mp3")
-        try:
-            os.remove("audio.mp3")
-        except Exception:
-            pass
-        reply_result(message.chat.id, audio_text)
-    except Exception as e:
-        print("LINK FAIL:", e)
-        bot.reply_to(message, "اللينك مقفول، ابعت الفيديو نفسه")
-
-bot.infinity_polling()
+        cmd.append("
