@@ -7,7 +7,8 @@ ADMIN_ID = 6644529780
 bot = telebot.TeleBot(os.environ["TELEGRAM_BOT_TOKEN"])
 
 @bot.message_handler(commands=['start'])
-def start(message):    user_id = message.from_user.id
+def start(message):  
+    user_id = message.from_user.id
     try:
         with open('users.json', 'r') as f:
             users = json.load(f)
