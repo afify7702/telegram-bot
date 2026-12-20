@@ -10,7 +10,7 @@ bot = telebot.TeleBot(os.environ["TELEGRAM_BOT_TOKEN"])
 def start(message):
     bot.reply_to(message, "أهلاً بيك ❤️\nابعت لينك أي تلاوة قصيرة، وانا ابعتلك لينكها كاملة على يوتيوب بصوت الشيخ محمد عبادة")
 
-@bot.message_handler(func=lambda m: True)
+@bot.message_handler(func=lambda m: True and not m.text.startswith('/'))
 def handle_link(message):
     text = message.text.strip()
     if "http" not in text:
