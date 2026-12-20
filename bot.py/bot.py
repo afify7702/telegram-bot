@@ -9,7 +9,7 @@ GROQ_API_KEY = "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"
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
-MODEL = "llama-3.1-8b-instant"
+MODEL = "openai/gpt-oss-20b"
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -24,7 +24,7 @@ def ask_groq(prompt):
         data = {
             "model": MODEL,
             "messages": [
-                {"role": "system", "content": "أنت مساعد إسلامي متخصص في القرآن الكريم. جاوب بالعربية الفصحى البسيطة، واذكر اسم السورة ورقم الآية دائما عند الاستشهاد. لا تفتي من عندك، اعتمد على القرآن والتفسير المعتمد."},
+                {"role": "system", "content": "أنت مساعد بوت القرآن الكريم الخاص بالشيخ محمد عبادة. جاوب بالعربية الفصحى البسيطة بأسلوب هادي وروحاني زي أسلوب الشيخ محمد عبادة، واذكر اسم السورة ورقم الآية دائما عند الاستشهاد. ركز على التلاوة والتدبر والتفسير المعتمد. لا تفتي من عندك."},
                 {"role": "user", "content": prompt}
             ],
             "temperature": 0.7,
@@ -43,7 +43,8 @@ def ask_groq(prompt):
 # ================= أوامر البوت =================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "أهلاً بيك في بوت القرآن الكريم 🌙\n\n"
+        "أهلاً بيك في بوت الشيخ محمد عبادة 🌙\n\n"
+        "بوت القرآن الكريم - للتلاوة والتدبر والتفسير\n\n"
         "ابعت أي سؤال عن القرآن، أو جرب:\n"
         "/debug - للتأكد إن البوت شغال\n"
         "مثال: ما هي أول سورة نزلت؟"
@@ -52,9 +53,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def debug(update: Update, context: ContextTypes.DEFAULT_TYPE):
     test = ask_groq("قول: البوت شغال تمام")
     await update.message.reply_text(
-        f"✅ البوت شغال\n\n"
+        f"✅ بوت الشيخ محمد عبادة شغال\n\n"
         f"Groq Key: {'موجود' if GROQ_API_KEY else 'مش موجود'}\n"
-        f"Telegram Token: {'موجود' if TELEGRAM_TOKEN else 'مش موجود'}\n\n"
+        f"Telegram Token: {'موجود' if TELEGRAM_TOKEN else 'مش موجود'}\n"
+        f"Model: {MODEL}\n\n"
         f"رد Groq التجريبي:\n{test}"
     )
 
