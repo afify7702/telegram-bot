@@ -7,55 +7,70 @@ bot = telebot.TeleBot(os.environ["TELEGRAM_BOT_TOKEN"])
 
 @bot.message_handler(commands=['start'])
 def start(message):
-    bot.reply_to(message, "أهلاً بيك ❤️\nابعت لينك أي تلاوة قصيرة من أي مكان، حتى من التليجرام، وانا ابعتلك لينكها كاملة على يوتيوب بصوت الشيخ محمد عبادة")
+    bot.reply_to(message, "أهلاً بيك ❤️\nابعت لينك أي تلاوة قصيرة، وانا ابعتلك لينكها كاملة على يوتيوب بصوت الشيخ محمد عبادة")
 
 @bot.message_handler(func=lambda m: True)
 def handle_link(message):
     text = message.text.strip()
-
     if "http" not in text:
-        bot.reply_to(message, "ابعت لينك التلاوة 🙏\nمثال: ابعت لينك + اسم السورة")
+        bot.reply_to(message, "ابعت لينك التلاوة 🙏")
         return
 
-    # نطلع اللينك، واي كلام تاني معاه هنعتبره اسم التلاوة
     link = re.search(r'https?://\S+', text).group(0)
-    extra_text = text.replace(link, '').strip()
+    extra = text.replace(link, '').strip()
 
-    bot.reply_to(message, "⏳ بدور على التلاوة كاملة على يوتيوب...")
-
-    try:
-        title = extra_text  # لو بعت اسم مع اللينك، هنستخدمه
-
-        # لو مفيش اسم، نحاول نجيب الاسم من اللينك نفسه
-        if not title and "t.me" not in link:
+    # لو باعت لينك تليجرام، الاسم هو اللي كتبه
+    # لو باعت لينك يوتيوب، هنجيب الاسم منه
+    title = extra
+    if not title and "t.me" not in link:
+        try:
             with yt_dlp.YoutubeDL({'quiet': True, 'skip_download': True}) as ydl:
                 info = ydl.extract_info(link, download=False)
                 title = info.get('title', '')
+        except:
+            title = ""
 
-        if not title:
-            bot.reply_to(message, "اللينك ده من التليجرام ومفيهوش اسم التلاوة 🙏\nابعت اللينك ومعاه اسم السورة، زي كده:\nhttps://t.me/.... سورة الكهف")
+    if not title:
+        bot.reply_to(message, "ابعت اللينك + اسم السورة، زي:\nhttps://t.me/... سورة القصص")
+        return
+
+    bot.reply_to(message, f"⏳ بدور على {title} كاملة بصوت الشيخ محمد عبادة...")
+
+    clean = title.replace("محمد عبادة", "").replace("الشيخ", "").replace("سورة", "").strip()
+
+    # هنجرب كذا طريقة بحث لحد ما نلاقيها
+    queries = [
+        f"ytsearch10:الشيخ محمد عبادة {clean}",
+        f"ytsearch10:محمد عبادة {clean} كاملة",
+        f"ytsearch10:{clean} محمد عبادة",
+        f"ytsearch10:الشيخ محمد عبادة سورة {clean}",
+    ]
+
+    try:
+        found = None
+        for q in queries:
+            with yt_dlp.YoutubeDL({'quiet': True, 'skip_download': True}) as ydl:
+                result = ydl.extract_info(q, download=False)
+                if result and result.get('entries'):
+                    # دور على فيديو من قناته الأول
+                    for v in result['entries']:
+                        ch = (v.get('channel') or '') + (v.get('uploader') or '')
+                        if "عبادة" in ch or "mohoobada" in ch.lower():
+                            found = v
+                            break
+                    if not found:
+                        found = result['entries'][0]
+                    break
+
+        if not found:
+            bot.reply_to(message, "معرفتش الاقيها، جرب اسم تاني للسورة")
             return
 
-        clean_title = title.replace("محمد عبادة", "").replace("الشيخ", "").strip()
-
-        # ندور على يوتيوب بصوت الشيخ محمد عبادة بس
-        search_query = f"ytsearch5:الشيخ محمد عبادة {clean_title} كاملة"
-        with yt_dlp.YoutubeDL({'quiet': True, 'skip_download': True}) as ydl:
-            result = ydl.extract_info(search_query, download=False)
-            video = None
-            for v in result['entries']:
-                channel = (v.get('channel') or '') + (v.get('uploader') or '')
-                if "عبادة" in channel or "mohoobada" in channel.lower():
-                    video = v
-                    break
-            if not video:
-                video = result['entries'][0]
-            full_link = f"https://www.youtube.com/watch?v={video.get('id')}"
-            full_title = video.get('title')
-
+        full_link = f"https://www.youtube.com/watch?v={found.get('id')}"
+        full_title = found.get('title')
         bot.reply_to(message, f"🕋 {full_title}\n\nالتلاوة كاملة بصوت الشيخ محمد عبادة:\n{full_link}")
 
     except Exception as e:
-        bot.reply_to(message, f"معرفتش ألاقيها، جرب تبعت اللينك + اسم السورة\n{e}")
+        bot.reply_to(message, f"حصل مشكلة، جرب تاني\n{e}")
 
 bot.infinity_polling()
