@@ -1,13 +1,15 @@
 import os
-import re
+import json
+import requests
 import telebot
 from urllib.parse import quote
-import json
+
 ADMIN_ID = 6644529780
-bot = telebot.TeleBot(os.environ["TELEGRAM_BOT_TOKEN"])
+BOT_TOKEN = os.getenv("BOT_TOKEN")
+bot = telebot.TeleBot(BOT_TOKEN)
 
 @bot.message_handler(commands=['start'])
-def start(message):  
+def start(message):
     user_id = message.from_user.id
     try:
         with open('users.json', 'r') as f:
@@ -18,31 +20,8 @@ def start(message):
         users.append(user_id)
         with open('users.json', 'w') as f:
             json.dump(users, f)
-    bot.reply_to(message, "أهلاً بيك ❤️\nابعت لينك أي تلاوة قصيرة، وانا ابعتلك لينكها كاملة على يوتيوب بصوت الشيخ محمد عبادة")
+    bot.reply_to(message, "ابعت لينك التلاوة من يوتيوب، وهجيبلك السورة كاملة بصوت الشيخ محمد عبادة")
 
-@bot.message_handler(func=lambda m: True and not m.text.startswith('/'))
-def handle_link(message):
-    text = message.text.strip()
-    if "http" not in text:
-        bot.reply_to(message, "ابعت لينك التلاوة 🙏")
-        return
-
-    link = re.search(r'https?://\S+', text).group(0)
-    extra = text.replace(link, '').strip()
-
-    # لو كتب اسم السورة مع اللينك، هنستخدمه
-    # لو لأ، هنستخدم كلمة عامة
-    if extra:
-        surah = extra.replace("الشيخ", "").replace("محمد عبادة", "").strip()
-    else:
-        surah = "تلاوة"
-
-    # نجهز لينك بحث يوتيوب كامل بصوت الشيخ محمد عبادة
-    query = f"الشيخ محمد عبادة {surah} كاملة"
-    search_link = f"https://www.youtube.com/results?search_query={quote(query)}"
-    channel_link = "https://www.youtube.com/@mohoobada"
-
-    bot.reply_to(message, f"🕋 {surah} كاملة بصوت الشيخ محمد عبادة\n\nاسمعها كاملة من هنا:\n{search_link}\n\nقناته الرسمية:\n{channel_link}")
 @bot.message_handler(commands=['stats'])
 def stats(message):
     if message.from_user.id != ADMIN_ID:
@@ -55,4 +34,28 @@ def stats(message):
     except:
         count = 0
     bot.reply_to(message, f"📊 عدد المستخدمين: {count} مستخدم")
+
+@bot.message_handler(func=lambda m: True and not m.text.startswith('/'))
+def handle_link(message):
+    text = message.text.strip()
+    if 'youtube.com' not in text and 'youtu.be' not in text:
+        bot.reply_to(message, "ابعت لينك يوتيوب صحيح")
+        return
+    try:
+        r = requests.get(f"https://www.youtube.com/oembed?url={text}&format=json", timeout=10)
+        title = r.json().get('title', '')
+    except:
+        title = ''
+    surah = title
+    if 'سورة' in title:
+        surah = 'سورة ' + title.split('سورة')[-1].strip()
+        surah = surah.split('|')[0].split('-')[0].split('بصوت')[0].strip()
+    elif title:
+        surah = title
+    else:
+        surah = "التلاوة"
+    search = quote(f"{surah} الشيخ محمد عبادة كاملة")
+    full_link = f"https://www.youtube.com/results?search_query={search}"
+    bot.reply_to(message, f"🕋 {surah} كاملة بصوت الشيخ محمد عبادة\n\n📖 اسمع السورة كاملة من هنا:\n{full_link}\n\nقناته الرسمية:\nhttps://www.youtube.com/@mohoobada")
+
 bot.infinity_polling()
