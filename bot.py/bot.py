@@ -18,13 +18,17 @@ bot = telebot.TeleBot(BOT_TOKEN)
 
 def normalize(text):
     text = re.sub(r'[\u064B-\u0652\u0670\u0640]', '', text)
-    text = text.replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا').replace('ٱ', 'ا')
-    text = text.replace('ة', 'ه').replace('ى', 'ي')
+    text = text.replace('أ', 'ا')
+    text = text.replace('إ', 'ا')
+    text = text.replace('آ', 'ا')
+    text = text.replace('ٱ', 'ا')
+    text = text.replace('ة', 'ه')
+    text = text.replace('ى', 'ي')
     text = re.sub(r'[^a-zA-Z0-9\u0600-\u06FF ]', ' ', text)
     return re.sub(r'\s+', ' ', text).strip()
 
 VERSES = {
-    "لا اله الا انت سبحانك اني كنت من الظالمين": "سورة الأنبياء",
+    "لا اله الا انت سبحانك": "سورة الأنبياء",
     "اني كنت من الظالمين": "سورة الأنبياء",
     "الله لا اله الا هو الحي القيوم": "سورة البقرة",
     "قل هو الله احد": "سورة الإخلاص",
@@ -35,14 +39,9 @@ VERSES = {
     "الكهف": "سورة الكهف",
     "يوسف": "سورة يوسف",
     "مريم": "سورة مريم",
-    "طه": "سورة طه",
-    "الفاتحه": "سورة الفاتحة",
-    "الواقعه": "سورة الواقعة",
-    "يس": "سورة يس",
-    "الرحمن": "سورة الرحمن",
 }
 
-def get_surah_from_audio(audio_text):
+def get_surah(audio_text):
     norm = normalize(audio_text)
     for v, s in VERSES.items():
         if normalize(v) in norm:
@@ -53,17 +52,19 @@ def transcribe_mp3(mp3_path):
     try:
         from faster_whisper import WhisperModel
         model = WhisperModel("tiny", device="cpu", compute_type="int8")
-        segments, _ = model.transcribe(mp3_path, language="ar")
-        text = " ".join([s.text for s in segments])
-        print("TRANSCRIBED:", text)
-        return text
+        segs, _ = model.transcribe(mp3_path, language="ar")
+        out = " ".join([s.text for s in segs])
+        print("TRANSCRIBED:", out)
+        return out
     except Exception as e:
         print("WHISPER FAIL:", e)
         return ""
 
-def search_in_obada_channel(query):
+def search_channel(query):
     try:
-        r = subprocess.run(["yt-dlp", "--dump-json", "--no-warnings", "ytsearch3:" + query + " محمد عبادة"], capture_output=True, text=True, timeout=60)
+        cmd = ["yt-dlp", "--dump-json", "--no-warnings"]
+        cmd.append("ytsearch3:" + query + " محمد عبادة")
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
         for line in r.stdout.strip().split("\n"):
             if not line.strip():
                 continue
@@ -71,20 +72,134 @@ def search_in_obada_channel(query):
                 data = json.loads(line)
                 ch = (data.get("channel", "") + " " + data.get("uploader", "")).lower()
                 if "obada" in ch or "عبادة" in ch or "mohoobada" in ch:
-                    return "https://youtu.be/" + str(data.get("id"))
+                    vid = str(data.get("id"))
+                    return "https://youtu.be/" + vid
             except Exception:
                 continue
     except Exception as e:
         print("SEARCH FAIL:", e)
     return None
 
-def process_and_reply(chat_id, audio_text):
+def reply_result(chat_id, audio_text):
     if not audio_text:
-        bot.send_message(chat_id, "معرفتش أسمع الفيديو ده")
+        bot.send_message(chat_id, "معرفتش أسمع الفيديو")
         return
     norm = normalize(audio_text)
     words = norm.split()[:8]
     query = " ".join(words)
-    exact_link = search_in_obada_channel(query)
-    surah = get_surah_from_audio(audio_text)
-    msg = "🎬 الشيخ محمد عبادة
+    link = search_channel(query)
+    surah = get_surah(audio_text)
+    lines = []
+    lines.append("الشيخ محمد عبادة فقط")
+    lines.append("")
+    lines.append("سمعت فيها:")
+    lines.append(audio_text[:80])
+    lines.append("")
+    if link:
+        lines.append("نفس التلاوة بالظبط:")
+        lines.append(link)
+        lines.append("")
+    if surah:
+        q = quote(surah + " الشيخ محمد عبادة كاملة")
+        lines.append(surah + " كاملة:")
+        lines.append("https://www.youtube.com/results?search_query=" + q)
+        lines.append("")
+    if not link and not surah:
+        lines.append("ملقيتش التلاوة في قناة الشيخ")
+    lines.append("قناته:")
+    lines.append("https://www.youtube.com/@mohoobada")
+    bot.send_message(chat_id, "\n".join(lines))
+
+@bot.message_handler(commands=['start'])
+def start(message):
+    uid = message.from_user.id
+    try:
+        with open('users.json', 'r') as f:
+            users = json.load(f)
+    except Exception:
+        users = []
+    if uid not in users:
+        users.append(uid)
+        with open('users.json', 'w') as f:
+            json.dump(users, f)
+    txt = "بوت الشيخ محمد عبادة فقط\n"
+    txt = txt + "ابعت فيديو او لينك من اي موقع\n"
+    txt = txt + "وهجيبلك نفس التلاوة + السورة كاملة"
+    bot.reply_to(message, txt)
+
+@bot.message_handler(commands=['stats'])
+def stats(message):
+    if message.from_user.id != ADMIN_ID:
+        bot.reply_to(message, "مش مسموح ليك")
+        return
+    try:
+        with open('users.json', 'r') as f:
+            users = json.load(f)
+        count = len(users)
+    except Exception:
+        count = 0
+    bot.reply_to(message, "عدد المستخدمين: " + str(count))
+
+@bot.message_handler(content_types=['video', 'document', 'audio', 'voice'])
+def handle_file(message):
+    bot.reply_to(message, "وصلني الفيديو، بسمعه...")
+    try:
+        if message.video:
+            fi = bot.get_file(message.video.file_id)
+        elif message.document:
+            fi = bot.get_file(message.document.file_id)
+        elif message.audio:
+            fi = bot.get_file(message.audio.file_id)
+        else:
+            fi = bot.get_file(message.voice.file_id)
+        data = bot.download_file(fi.file_path)
+        with open("input_video.mp4", "wb") as f:
+            f.write(data)
+        subprocess.run(["ffmpeg", "-y", "-i", "input_video.mp4", "-t", "40", "audio.mp3"], capture_output=True, timeout=60)
+        audio_text = transcribe_mp3("audio.mp3")
+        for fp in ["input_video.mp4", "audio.mp3"]:
+            try:
+                os.remove(fp)
+            except Exception:
+                pass
+        reply_result(message.chat.id, audio_text)
+    except Exception as e:
+        print("FILE FAIL:", e)
+        bot.reply_to(message, "حصل مشكلة وانا بسمع الفيديو")
+
+@bot.message_handler(func=lambda m: True and not m.text.startswith('/'))
+def handle_link(message):
+    text = message.text.strip()
+    if 'http' not in text:
+        bot.reply_to(message, "ابعت لينك او فيديو")
+        return
+    bot.reply_to(message, "بحمل اللينك وبسمع الفيديو...")
+    try:
+        try:
+            os.remove("audio.mp3")
+        except Exception:
+            pass
+        cmd = ["yt-dlp", "-x", "--audio-format", "mp3"]
+        cmd.append("--audio-quality")
+        cmd.append("5")
+        cmd.append("--download-sections")
+        cmd.append("*00:00:00-00:00:40")
+        cmd.append("-o")
+        cmd.append("audio.%(ext)s")
+        cmd.append("--no-warnings")
+        cmd.append(text)
+        subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        if not os.path.exists("audio.mp3"):
+            bot.reply_to(message, "اللينك مقفول او خاص، ابعت الفيديو نفسه")
+            return
+        audio_text = transcribe_mp3("audio.mp3")
+        try:
+            os.remove("audio.mp3")
+        except Exception:
+            pass
+        reply_result(message.chat.id, audio_text)
+    except Exception as e:
+        print("LINK FAIL:", e)
+        bot.reply_to(message, "اللينك مقفول، ابعت الفيديو نفسه")
+
+bot.infinity_polling()
