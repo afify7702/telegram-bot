@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import telebot
+from urllib.parse import quote
 
 try:
     import yt_dlp
@@ -15,6 +16,26 @@ ADMIN_ID = 6644529780
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 bot = telebot.TeleBot(BOT_TOKEN)
 
+def normalize(text):
+    text = re.sub(r'[\u064B-\u0652\u0670\u0640]', '', text)
+    text = text.replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا').replace('ٱ', 'ا')
+    text = text.replace('ة', 'ه').replace('ى', 'ي')
+    return re.sub(r'\s+', ' ', text).strip()
+
+VERSES = {
+    "لا اله الا انت سبحانك": "سورة الأنبياء",
+    "اني كنت من الظالمين": "سورة الأنبياء",
+    "الله لا اله الا هو الحي القيوم": "سورة البقرة",
+    "قل هو الله احد": "سورة الإخلاص",
+    "قل اعوذ برب الفلق": "سورة الفلق",
+    "قل اعوذ برب الناس": "سورة الناس",
+    "انا اعطيناك الكوثر": "سورة الكوثر",
+    "تبارك الذي بيده الملك": "سورة الملك",
+    "الكهف": "سورة الكهف",
+    "يوسف": "سورة يوسف",
+    "مريم": "سورة مريم",
+}
+
 def clean_title(title):
     title = re.sub(r'\d+K views.*?\|\s*', '', title)
     title = re.sub(r'\d+.*reactions.*?\|\s*', '', title)
@@ -25,25 +46,30 @@ def clean_title(title):
 
 def get_title(url):
     try:
-        result = subprocess.run(["yt-dlp", "--get-title", "--no-warnings", url], capture_output=True, text=True, timeout=30)
-        return result.stdout.strip()
+        r = subprocess.run(["yt-dlp", "--get-title", "--no-warnings", url], capture_output=True, text=True, timeout=30)
+        return r.stdout.strip()
     except:
         return ""
 
-def get_same_video_on_youtube(title):
-    # ندور في يوتيوب بنفس عنوان الفيديو، ونجيب أول فيديو مطابق
-    clean = clean_title(title)
-    # نشيل التشكيل عشان البحث يظبط
-    clean = re.sub(r'[\u064B-\u0652\u0670\u0640]', '', clean)
-    query = f"ytsearch1:{clean} محمد عبادة"
+def search_youtube(query):
+    # ندور في يوتيوب ونرجع أول فيديو
     try:
-        result = subprocess.run(["yt-dlp", "--get-id", "--no-warnings", query], capture_output=True, text=True, timeout=40)
-        video_id = result.stdout.strip().split('\n')[0]
-        if video_id:
-            return f"https://youtu.be/{video_id}", clean
-    except:
-        pass
-    return None, clean
+        r = subprocess.run(["yt-dlp", "--get-id", "--no-warnings", f"ytsearch1:{query}"], capture_output=True, text=True, timeout=40)
+        vid = r.stdout.strip().split('\n')[0]
+        if vid:
+            return f"https://youtu.be/{vid}"
+    except Exception as e:
+        print(f"SEARCH FAIL: {e}")
+    return None
+
+def get_surah(title):
+    norm = normalize(title)
+    for v, s in VERSES.items():
+        if normalize(v) in norm:
+            return s
+    if 'سورة' in title:
+        return 'سورة ' + title.split('سورة')[-1].strip().split('|')[0].split('-')[0].strip()
+    return ""
 
 @bot.message_handler(commands=['start'])
 def start(message):
@@ -57,7 +83,7 @@ def start(message):
         users.append(user_id)
         with open('users.json', 'w') as f:
             json.dump(users, f)
-    bot.reply_to(message, "ابعت لينك التلاوة من أي موقع، وهبعتلك نفس التلاوة من يوتيوب بصوت الشيخ محمد عبادة")
+    bot.reply_to(message, "ابعت لينك التلاوة من أي موقع، وهبعتلك نفس التلاوة من يوتيوب")
 
 @bot.message_handler(commands=['stats'])
 def stats(message):
@@ -84,10 +110,31 @@ def handle_link(message):
     if not title:
         bot.reply_to(message, "معرفتش أتعرف على الفيديو ده")
         return
-    youtube_link, clean = get_same_video_on_youtube(title)
-    if not youtube_link:
-        bot.reply_to(message, "ملقيتش نفس الفيديو على يوتيوب")
+    clean = clean_title(title)
+    clean_no_tashkeel = re.sub(r'[\u064B-\u0652\u0670\u0640]', '', clean)
+
+    # 1 - جرب نفس الفيديو بالظبط
+    link = search_youtube(f"{clean_no_tashkeel} محمد عبادة")
+    if link:
+        bot.reply_to(message, f"🎬 نفس التلاوة من يوتيوب:\n{link}")
         return
-    bot.reply_to(message, f"🎬 نفس التلاوة من يوتيوب:\n{youtube_link}\n\nقناته الرسمية:\nhttps://www.youtube.com/@mohoobada")
+
+    # 2 - جرب بالآية من غير تشكيل
+    link2 = search_youtube(f"{normalize(clean)} محمد عبادة")
+    if link2:
+        bot.reply_to(message, f"🎬 نفس التلاوة من يوتيوب:\n{link2}")
+        return
+
+    # 3 - لو مش موجود على يوتيوب، جيب السورة كاملة
+    surah = get_surah(title)
+    if surah:
+        search = quote(f"{surah} الشيخ محمد عبادة كاملة")
+        full_link = f"https://www.youtube.com/results?search_query={search}"
+        bot.reply_to(message, f"⚠️ الفيديو ده مش موجود بنفس العنوان على يوتيوب\n\n🕋 بس جبتلك {surah} كاملة بصوت الشيخ محمد عبادة:\n{full_link}")
+        return
+
+    # 4 - آخر حل: لينك بحث بالعنوان نفسه
+    search = quote(f"{clean_no_tashkeel} محمد عبادة")
+    bot.reply_to(message, f"⚠️ ملقيتش نفس الفيديو بالظبط، بس دور هنا:\nhttps://www.youtube.com/results?search_query={search}")
 
 bot.infinity_polling()
