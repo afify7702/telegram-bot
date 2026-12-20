@@ -2,7 +2,8 @@ import os
 import re
 import telebot
 from urllib.parse import quote
-
+import json
+ADMIN_ID = 6644529780
 bot = telebot.TeleBot(os.environ["TELEGRAM_BOT_TOKEN"])
 
 @bot.message_handler(commands=['start'])
@@ -32,5 +33,16 @@ def handle_link(message):
     channel_link = "https://www.youtube.com/@mohoobada"
 
     bot.reply_to(message, f"🕋 {surah} كاملة بصوت الشيخ محمد عبادة\n\nاسمعها كاملة من هنا:\n{search_link}\n\nقناته الرسمية:\n{channel_link}")
-
+@bot.message_handler(commands=['stats'])
+def stats(message):
+    if message.from_user.id != ADMIN_ID:
+        bot.reply_to(message, "مش مسموح ليك")
+        return
+    try:
+        with open('users.json', 'r') as f:
+            users = json.load(f)
+        count = len(users)
+    except:
+        count = 0
+    bot.reply_to(message, f"📊 عدد المستخدمين: {count} مستخدم")
 bot.infinity_polling()
