@@ -19,12 +19,15 @@ bot = telebot.TeleBot(BOT_TOKEN)
 
 def listen_to_audio(mp3_path):
     try:
+        print("GROQ KEY EXISTS:", bool(GROQ_KEY))
         url = "https://api.groq.com/openai/v1/audio/transcriptions"
         headers = {"Authorization": "Bearer " + str(GROQ_KEY)}
         with open(mp3_path, "rb") as f:
             files = {"file": f}
-            data = {"model": "whisper-large-v3", "language": "ar"}
+            data = {"model": "whisper-large-v3-turbo", "language": "ar"}
             r = requests.post(url, headers=headers, files=files, data=data, timeout=60)
+            print("GROQ STATUS:", r.status_code)
+            print("GROQ RESP:", r.text[:300])
         return r.json().get("text", "")
     except Exception as e:
         print("LISTEN FAIL:", e)
