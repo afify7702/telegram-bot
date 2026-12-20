@@ -1,6 +1,7 @@
 import os
 import json
 import requests
+import re
 import telebot
 from urllib.parse import quote
 
@@ -20,7 +21,7 @@ def start(message):
         users.append(user_id)
         with open('users.json', 'w') as f:
             json.dump(users, f)
-    bot.reply_to(message, "ابعت لينك التلاوة من يوتيوب، وهجيبلك السورة كاملة بصوت الشيخ محمد عبادة")
+    bot.reply_to(message, "ابعت لينك التلاوة من أي موقع، وهبعتلك السورة كاملة من يوتيوب بصوت الشيخ محمد عبادة")
 
 @bot.message_handler(commands=['stats'])
 def stats(message):
@@ -38,24 +39,31 @@ def stats(message):
 @bot.message_handler(func=lambda m: True and not m.text.startswith('/'))
 def handle_link(message):
     text = message.text.strip()
-    if 'youtube.com' not in text and 'youtu.be' not in text:
-        bot.reply_to(message, "ابعت لينك يوتيوب صحيح")
+    if 'http' not in text:
+        bot.reply_to(message, "ابعت لينك التلاوة من أي موقع")
         return
+    title = ''
     try:
-        r = requests.get(f"https://www.youtube.com/oembed?url={text}&format=json", timeout=10)
-        title = r.json().get('title', '')
+        if 'youtube.com' in text or 'youtu.be' in text:
+            r = requests.get(f"https://www.youtube.com/oembed?url={text}&format=json", timeout=10)
+            title = r.json().get('title', '')
+        else:
+            r = requests.get(text, timeout=10, headers={'User-Agent': 'Mozilla/5.0'})
+            m = re.search(r'<title>(.*?)</title>', r.text, re.IGNORECASE | re.DOTALL)
+            if m:
+                title = m.group(1).strip()
     except:
         title = ''
     surah = title
     if 'سورة' in title:
         surah = 'سورة ' + title.split('سورة')[-1].strip()
-        surah = surah.split('|')[0].split('-')[0].split('بصوت')[0].strip()
+        surah = surah.split('|')[0].split('-')[0].split('بصوت')[0].split('(')[0].strip()
     elif title:
         surah = title
     else:
         surah = "التلاوة"
     search = quote(f"{surah} الشيخ محمد عبادة كاملة")
     full_link = f"https://www.youtube.com/results?search_query={search}"
-    bot.reply_to(message, f"🕋 {surah} كاملة بصوت الشيخ محمد عبادة\n\n📖 اسمع السورة كاملة من هنا:\n{full_link}\n\nقناته الرسمية:\nhttps://www.youtube.com/@mohoobada")
+    bot.reply_to(message, f"🕋 {surah} كاملة بصوت الشيخ محمد عبادة\n\n📖 اسمعها من يوتيوب من هنا:\n{full_link}\n\nقناته الرسمية:\nhttps://www.youtube.com/@mohoobada")
 
 bot.infinity_polling()
