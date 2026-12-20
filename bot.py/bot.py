@@ -20,11 +20,8 @@ bot = telebot.TeleBot(BOT_TOKEN)
 @bot.message_handler(commands=['debug'])
 def debug(message):
     has_key = bool(GROQ_KEY)
-    key_start = ""
-    if GROQ_KEY:
-        key_start = GROQ_KEY[:4]
     txt = "GROQ_KEY موجود؟ " + str(has_key) + "\n"
-    txt = txt + "بيبدأ بـ: " + key_start + "\n"
+    txt = txt + "بيبدأ بـ: " + (GROQ_KEY[:4] if GROQ_KEY else "") + "\n"
     txt = txt + "طوله: " + str(len(GROQ_KEY) if GROQ_KEY else 0)
     bot.reply_to(message, txt)
 
@@ -37,7 +34,6 @@ def listen_to_audio(mp3_path):
             data = {"model": "whisper-large-v3-turbo", "language": "ar"}
             r = requests.post(url, headers=headers, files=files, data=data, timeout=60)
             print("GROQ STATUS:", r.status_code)
-            print("GROQ RESP:", r.text[:300])
         return r.json().get("text", "")
     except Exception as e:
         print("LISTEN FAIL:", e)
