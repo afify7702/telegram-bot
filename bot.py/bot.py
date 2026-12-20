@@ -1,13 +1,23 @@
 import os
 import json
-import requests
-import re
+import subprocess
 import telebot
 from urllib.parse import quote
 
 ADMIN_ID = 6644529780
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 bot = telebot.TeleBot(BOT_TOKEN)
+
+def get_title(url):
+    try:
+        # yt-dlp بيعرف يجيب عنوان الفيديو من أي موقع
+        result = subprocess.run(
+            ["yt-dlp", "--get-title", "--no-warnings", url],
+            capture_output=True, text=True, timeout=30
+        )
+        return result.stdout.strip()
+    except:
+        return ""
 
 @bot.message_handler(commands=['start'])
 def start(message):
@@ -40,28 +50,29 @@ def stats(message):
 def handle_link(message):
     text = message.text.strip()
     if 'http' not in text:
-        bot.reply_to(message, "ابعت لينك التلاوة من أي موقع")
+        bot.reply_to(message, "ابعت لينك التلاوة")
         return
-    title = ''
-    try:
-        if 'youtube.com' in text or 'youtu.be' in text:
-            r = requests.get(f"https://www.youtube.com/oembed?url={text}&format=json", timeout=10)
-            title = r.json().get('title', '')
-        else:
-            r = requests.get(text, timeout=10, headers={'User-Agent': 'Mozilla/5.0'})
-            m = re.search(r'<title>(.*?)</title>', r.text, re.IGNORECASE | re.DOTALL)
-            if m:
-                title = m.group(1).strip()
-    except:
-        title = ''
-    surah = title
-    if 'سورة' in title:
-        surah = 'سورة ' + title.split('سورة')[-1].strip()
-        surah = surah.split('|')[0].split('-')[0].split('بصوت')[0].split('(')[0].strip()
-    elif title:
-        surah = title
+
+    # لو انت كاتب اسم السورة مع اللينك، ناخدها على طول
+    if 'سورة' in text:
+        surah = 'سورة ' + text.split('سورة')[-1].strip().split('\n')[0].split('http')[0].strip()
+        surah = surah.split('|')[0].split('-')[0].split('(')[0].strip()
     else:
-        surah = "التلاوة"
+        bot.reply_to(message, "⏳ بتعرف على الفيديو...")
+        title = get_title(text)
+        print(f"TITLE: {title}")
+        if 'سورة' in title:
+            surah = 'سورة ' + title.split('سورة')[-1].strip()
+            surah = surah.split('|')[0].split('-')[0].split('بصوت')[0].split('(')[0].split('#')[0].strip()
+        elif title:
+            surah = title
+        else:
+            surah = ''
+
+    if not surah:
+        bot.reply_to(message, "معرفتش أتعرف على الفيديو ده، فيسبوك قافل العنوان\nابعتلي كده:\nسورة الكهف\n+ اللينك")
+        return
+
     search = quote(f"{surah} الشيخ محمد عبادة كاملة")
     full_link = f"https://www.youtube.com/results?search_query={search}"
     bot.reply_to(message, f"🕋 {surah} كاملة بصوت الشيخ محمد عبادة\n\n📖 اسمعها من يوتيوب من هنا:\n{full_link}\n\nقناته الرسمية:\nhttps://www.youtube.com/@mohoobada")
