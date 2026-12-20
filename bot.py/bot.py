@@ -20,12 +20,21 @@ def get_youtube_link(surah_name):
     query = urllib.parse.quote(f"سورة {surah_name}")
     return f"https://www.youtube.com/{CHANNEL}/search?query={query}"
 
+def get_title_from_youtube_link(url):
+    # نجيب عنوان الفيديو من يوتيوب نفسه، مش من اللينك
+    try:
+        oembed = f"https://www.youtube.com/oembed?url={urllib.parse.quote(url)}&format=json"
+        r = requests.get(oembed, timeout=8)
+        if r.status_code == 200:
+            return r.json().get("title", "")
+    except:
+        pass
+    return ""
+
 def extract_surah_from_text(text):
-    # 1- ندور على اسم سورة جوه اللينك نفسه
     for s in SURAHS:
         if s in text:
             return s
-    # 2- ندور على رقم السورة زي surah/12 أو surah-12 أو 12
     m = re.search(r'surah[/_\-]?(\d+)', text, re.IGNORECASE)
     if m:
         try:
@@ -34,15 +43,6 @@ def extract_surah_from_text(text):
                 return SURAHS[idx]
         except:
             pass
-    # 3- نحاول نفتح اللينك ونجيب عنوان الصفحة منه، من غير ما نطلب من المستخدم حاجة
-    try:
-        r = requests.get(text.strip().split()[0], timeout=8, headers={"User-Agent": "Mozilla/5.0"})
-        html = r.text[:5000]
-        for s in SURAHS:
-            if s in html:
-                return s
-    except:
-        pass
     return None
 
 def ask_groq(prompt):
@@ -67,9 +67,8 @@ def ask_groq(prompt):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "أهلاً بيك في بوت الشيخ محمد عبادة 🌙\n\n"
-        "ابعت أي لينك تلاوة من أي موقع، وأنا أجيبهالك من قناته على اليوتيوب\n"
-        "أو ابعت: تلاوة سورة يوسف\n"
-        "أو اسأل أي سؤال عن القرآن"
+        "ابعت أي لينك تلاوة من أي موقع أو من اليوتيوب، وأنا أجيبهالك من قناته\n"
+        "أو ابعت: تلاوة سورة يوسف"
     )
 
 async def debug(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -78,47 +77,8 @@ async def debug(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text.strip()
-    # لو بعت لينك من أي موقع -> يجيبها من القناة من غير ما يطلب أي حاجة
     if "http" in text or "www." in text:
         await update.message.reply_text("لحظة... بجيبلك نفس التلاوة من قناة الشيخ 👳")
+        # 1- نحاول نطلع السورة من اللينك نفسه
         surah = extract_surah_from_text(text)
-        if surah:
-            link = get_youtube_link(surah)
-            await update.message.reply_text(
-                f"🎧 تلاوة سورة {surah} - الشيخ محمد عبادة\n"
-                f"من قناته الرسمية 👇\n{link}"
-            )
-        else:
-            # مش هنطلب رقم آية، هنبعت القناة على طول
-            await update.message.reply_text(
-                f"🎧 قناة الشيخ محمد عبادة الرسمية 👇\n"
-                f"https://www.youtube.com/@mohoobada\n\n"
-                f"هتلاقي كل التلاوات هناك"
-            )
-        return
-    # لو طلب تلاوة بالاسم
-    if "تلاوة" in text or "سورة" in text or "سوره" in text:
-        surah = text.replace("تلاوة", "").replace("سورة", "").replace("سوره", "").strip() or text
-        link = get_youtube_link(surah)
-        await update.message.reply_text(
-            f"🎧 تلاوة سورة {surah} - الشيخ محمد عبادة\n\n"
-            f"من قناته الرسمية 👇\n{link}"
-        )
-        return
-    await update.message.reply_text("لحظة واحدة... بجهز إجابتك ⏳")
-    answer = ask_groq(text)
-    await update.message.reply_text(answer)
-
-def main():
-    if not TELEGRAM_TOKEN:
-        print("❌ TELEGRAM_TOKEN مش موجود")
-        return
-    print("✅ البوت بيشتغل...")
-    app = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("debug", debug))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
-    app.run_polling()
-
-if __name__ == "__main__":
-    main()
+       
