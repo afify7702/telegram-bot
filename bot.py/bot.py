@@ -7,7 +7,16 @@ ADMIN_ID = 6644529780
 bot = telebot.TeleBot(os.environ["TELEGRAM_BOT_TOKEN"])
 
 @bot.message_handler(commands=['start'])
-def start(message):
+def start(message):    user_id = message.from_user.id
+    try:
+        with open('users.json', 'r') as f:
+            users = json.load(f)
+    except:
+        users = []
+    if user_id not in users:
+        users.append(user_id)
+        with open('users.json', 'w') as f:
+            json.dump(users, f)
     bot.reply_to(message, "أهلاً بيك ❤️\nابعت لينك أي تلاوة قصيرة، وانا ابعتلك لينكها كاملة على يوتيوب بصوت الشيخ محمد عبادة")
 
 @bot.message_handler(func=lambda m: True and not m.text.startswith('/'))
