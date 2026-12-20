@@ -3,8 +3,8 @@ import json
 import re
 import subprocess
 import sys
+import requests
 import telebot
-from urllib.parse import quote
 
 try:
     import yt_dlp
@@ -14,26 +14,20 @@ except ImportError:
 
 ADMIN_ID = 6644529780
 BOT_TOKEN = os.getenv("BOT_TOKEN")
+GROQ_KEY = os.getenv("GROQ_API_KEY")
 bot = telebot.TeleBot(BOT_TOKEN)
 
-def clean(t):
-    t = re.sub(r'[\u064B-\u0652\u0670\u0640]', '', t)
-    t = t.replace('أ', 'ا')
-    t = t.replace('إ', 'ا')
-    t = t.replace('آ', 'ا')
-    t = t.replace('ٱ', 'ا')
-    t = t.replace('ة', 'ه')
-    t = t.replace('ى', 'ي')
-    return t.strip()
-
-def get_title(url):
+def listen_to_audio(mp3_path):
     try:
-        r = subprocess.run(
-            ["yt-dlp", "--get-title", "--no-warnings", url],
-            capture_output=True, text=True, timeout=30
-        )
-        return r.stdout.strip()
-    except Exception:
+        url = "https://api.groq.com/openai/v1/audio/transcriptions"
+        headers = {"Authorization": "Bearer " + str(GROQ_KEY)}
+        with open(mp3_path, "rb") as f:
+            files = {"file": f}
+            data = {"model": "whisper-large-v3", "language": "ar"}
+            r = requests.post(url, headers=headers, files=files, data=data, timeout=60)
+        return r.json().get("text", "")
+    except Exception as e:
+        print("LISTEN FAIL:", e)
         return ""
 
 def search_obada(q):
@@ -55,15 +49,14 @@ def search_obada(q):
         pass
     return None
 
-def send_result(chat_id, txt):
-    q = clean(txt)
-    q = " ".join(q.split()[:8])
+def send_result(chat_id, heard):
+    q = " ".join(heard.split()[:8])
     link = search_obada(q)
     lines = []
     lines.append("الشيخ محمد عبادة فقط")
     lines.append("")
-    lines.append("التلاوة اللي بعتها:")
-    lines.append(txt[:80])
+    lines.append("سمعت جزء منه:")
+    lines.append(heard[:80])
     lines.append("")
     if link:
         lines.append("نفس التلاوة بالظبط:")
@@ -89,8 +82,8 @@ def start(message):
         with open('users.json', 'w') as f:
             json.dump(users, f)
     m = "بوت الشيخ محمد عبادة فقط\n"
-    m = m + "ابعت لينك من اي موقع\n"
-    m = m + "وهجيبلك نفس التلاوة من يوتيوب"
+    m = m + "ابعت فيديو او لينك من اي موقع\n"
+    m = m + "هسمع جزء منه واجيبلك نفس التلاوة"
     bot.reply_to(message, m)
 
 @bot.message_handler(commands=['stats'])
@@ -106,17 +99,72 @@ def stats(message):
         c = 0
     bot.reply_to(message, "عدد المستخدمين: " + str(c))
 
+@bot.message_handler(content_types=['video', 'document', 'audio', 'voice'])
+def handle_file(message):
+    bot.reply_to(message, "وصلني الفيديو، بسمع جزء منه...")
+    try:
+        if message.video:
+            fi = bot.get_file(message.video.file_id)
+        elif message.document:
+            fi = bot.get_file(message.document.file_id)
+        elif message.audio:
+            fi = bot.get_file(message.audio.file_id)
+        else:
+            fi = bot.get_file(message.voice.file_id)
+        data = bot.download_file(fi.file_path)
+        with open("input_video.mp4", "wb") as f:
+            f.write(data)
+        subprocess.run(["ffmpeg", "-y", "-i", "input_video.mp4", "-t", "40", "audio.mp3"], capture_output=True, timeout=60)
+        heard = listen_to_audio("audio.mp3")
+        for fp in ["input_video.mp4", "audio.mp3"]:
+            try:
+                os.remove(fp)
+            except Exception:
+                pass
+        if heard:
+            send_result(message.chat.id, heard)
+        else:
+            bot.send_message(message.chat.id, "معرفتش اسمع، اتاكد ان GROQ_API_KEY محطوط")
+    except Exception as e:
+        print("FILE FAIL:", e)
+        bot.reply_to(message, "حصل مشكلة وانا بسمع الفيديو")
+
 @bot.message_handler(func=lambda m: True and not m.text.startswith('/'))
 def handle(message):
     txt = message.text.strip()
     if 'http' not in txt:
-        bot.reply_to(message, "ابعت لينك التلاوة")
+        bot.reply_to(message, "ابعت لينك او فيديو")
         return
-    bot.reply_to(message, "بدور على نفس التلاوة في قناة الشيخ...")
-    title = get_title(txt)
-    if not title:
-        bot.reply_to(message, "اللينك مقفول او خاص، ابعت الفيديو نفسه")
-        return
-    send_result(message.chat.id, title)
+    bot.reply_to(message, "بحمل اللينك وبسمع جزء منه...")
+    try:
+        try:
+            os.remove("audio.mp3")
+        except Exception:
+            pass
+        cmd = ["yt-dlp", "-x", "--audio-format", "mp3"]
+        cmd.append("--audio-quality")
+        cmd.append("5")
+        cmd.append("--download-sections")
+        cmd.append("*00:00:00-00:00:40")
+        cmd.append("-o")
+        cmd.append("audio.%(ext)s")
+        cmd.append("--no-warnings")
+        cmd.append(txt)
+        subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        if not os.path.exists("audio.mp3"):
+            bot.reply_to(message, "اللينك مقفول، ابعت الفيديو نفسه")
+            return
+        heard = listen_to_audio("audio.mp3")
+        try:
+            os.remove("audio.mp3")
+        except Exception:
+            pass
+        if heard:
+            send_result(message.chat.id, heard)
+        else:
+            bot.reply_to(message, "معرفتش اسمع، اتاكد ان GROQ_API_KEY محطوط")
+    except Exception as e:
+        print("LINK FAIL:", e)
+        bot.reply_to(message, "اللينك مقفول، ابعت الفيديو نفسه")
 
 bot.infinity_polling()
