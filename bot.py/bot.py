@@ -6,10 +6,9 @@ import sys
 import telebot
 from urllib.parse import quote
 
-# نزّل المكتبات لو مش موجودة لوحده
 try:
     import yt_dlp
-except:
+except ImportError:
     subprocess.check_call([sys.executable, "-m", "pip", "install", "yt-dlp"])
     import yt_dlp
 
@@ -24,7 +23,6 @@ def normalize(text):
     text = re.sub(r'[^a-zA-Z0-9\u0600-\u06FF ]', ' ', text)
     return re.sub(r'\s+', ' ', text).strip()
 
-# الآية اللي هيسمعها -> السورة
 VERSES = {
     "لا اله الا انت سبحانك اني كنت من الظالمين": "سورة الأنبياء",
     "اني كنت من الظالمين": "سورة الأنبياء",
@@ -57,27 +55,36 @@ def transcribe_mp3(mp3_path):
         model = WhisperModel("tiny", device="cpu", compute_type="int8")
         segments, _ = model.transcribe(mp3_path, language="ar")
         text = " ".join([s.text for s in segments])
-        print(f"TRANSCRIBED: {text}")
+        print("TRANSCRIBED:", text)
         return text
     except Exception as e:
-        print(f"WHISPER FAIL: {e}")
-        # جرّب ينزّلها لو مش موجودة
-        try:
-            subprocess.check_call([sys.executable, "-m", "pip", "install", "faster-whisper"])
-            from faster_whisper import WhisperModel
-            model = WhisperModel("tiny", device="cpu", compute_type="int8")
-            segments, _ = model.transcribe(mp3_path, language="ar")
-            return " ".join([s.text for s in segments])
-        except Exception as e2:
-            print(f"WHISPER FAIL 2: {e2}")
-            return ""
+        print("WHISPER FAIL:", e)
+        return ""
 
 def search_in_obada_channel(query):
-    # دور في قناة الشيخ محمد عبادة بس
     try:
-        r = subprocess.run(["yt-dlp", "--dump-json", "--no-warnings", f"ytsearch3:{query} محمد عبادة"], capture_output=True, text=True, timeout=60)
-        for line in r.stdout.strip().split('\n'):
+        r = subprocess.run(["yt-dlp", "--dump-json", "--no-warnings", "ytsearch3:" + query + " محمد عبادة"], capture_output=True, text=True, timeout=60)
+        for line in r.stdout.strip().split("\n"):
             if not line.strip():
                 continue
             try:
-               
+                data = json.loads(line)
+                ch = (data.get("channel", "") + " " + data.get("uploader", "")).lower()
+                if "obada" in ch or "عبادة" in ch or "mohoobada" in ch:
+                    return "https://youtu.be/" + str(data.get("id"))
+            except Exception:
+                continue
+    except Exception as e:
+        print("SEARCH FAIL:", e)
+    return None
+
+def process_and_reply(chat_id, audio_text):
+    if not audio_text:
+        bot.send_message(chat_id, "معرفتش أسمع الفيديو ده")
+        return
+    norm = normalize(audio_text)
+    words = norm.split()[:8]
+    query = " ".join(words)
+    exact_link = search_in_obada_channel(query)
+    surah = get_surah_from_audio(audio_text)
+    msg = "🎬 الشيخ محمد عبادة
