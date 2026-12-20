@@ -5,12 +5,11 @@ from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
 
 # ================= المفاتيح =================
-# مفتاح Groq الجديد - متضبط جاهز
 GROQ_API_KEY = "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"
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
-MODEL = "llama-3.3-70b-versatile"
+MODEL = "llama-3.1-8b-instant"
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -51,7 +50,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 async def debug(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    # اختبار سريع لـ Groq
     test = ask_groq("قول: البوت شغال تمام")
     await update.message.reply_text(
         f"✅ البوت شغال\n\n"
