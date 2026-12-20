@@ -4,7 +4,6 @@ import re
 import subprocess
 import sys
 import telebot
-from urllib.parse import quote
 
 try:
     import yt_dlp
@@ -20,56 +19,66 @@ def normalize(text):
     text = re.sub(r'[\u064B-\u0652\u0670\u0640]', '', text)
     text = text.replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا').replace('ٱ', 'ا')
     text = text.replace('ة', 'ه').replace('ى', 'ي')
+    text = re.sub(r'[^a-zA-Z0-9\u0600-\u06FF ]', ' ', text)
     return re.sub(r'\s+', ' ', text).strip()
 
+# الآيات اللي هنسمعها في الصوت -> السورة
 VERSES = {
-    "لا اله الا انت سبحانك": "سورة الأنبياء",
-    "اني كنت من الظالمين": "سورة الأنبياء",
-    "الله لا اله الا هو الحي القيوم": "سورة البقرة",
-    "قل هو الله احد": "سورة الإخلاص",
-    "قل اعوذ برب الفلق": "سورة الفلق",
-    "قل اعوذ برب الناس": "سورة الناس",
-    "انا اعطيناك الكوثر": "سورة الكوثر",
-    "تبارك الذي بيده الملك": "سورة الملك",
-    "الكهف": "سورة الكهف",
-    "يوسف": "سورة يوسف",
-    "مريم": "سورة مريم",
+    "لا اله الا انت سبحانك اني كنت من الظالمين": "لا إله إلا أنت سبحانك إني كنت من الظالمين",
+    "الله لا اله الا هو الحي القيوم": "آية الكرسي",
+    "قل هو الله احد": "قل هو الله أحد",
+    "قل اعوذ برب الفلق": "قل أعوذ برب الفلق",
+    "قل اعوذ برب الناس": "قل أعوذ برب الناس",
 }
 
-def clean_title(title):
-    title = re.sub(r'\d+K views.*?\|\s*', '', title)
-    title = re.sub(r'\d+.*reactions.*?\|\s*', '', title)
-    title = title.replace('روابط التلاوة في التعليقات ⬇️', '')
-    title = title.replace('محمد عبادة - Mohamed Obada', '')
-    title = title.replace('|', ' ').strip()
-    return title
-
-def get_title(url):
+def transcribe_audio(url):
+    # 1 - حمل الصوت بس، أول 40 ثانية
     try:
-        r = subprocess.run(["yt-dlp", "--get-title", "--no-warnings", url], capture_output=True, text=True, timeout=30)
-        return r.stdout.strip()
+        subprocess.run(["yt-dlp", "-x", "--audio-format", "mp3", "--audio-quality", "5", "--download-sections", "*00:00:00-00:00:40", "-o", "audio.%(ext)s", "--no-warnings", url], capture_output=True, timeout=120)
     except:
         return ""
-
-def search_youtube(query):
-    # ندور في يوتيوب ونرجع أول فيديو
+    # 2 - حوله لنص بـ whisper - بيسمع الفيديو مش بيقرأ العنوان
     try:
-        r = subprocess.run(["yt-dlp", "--get-id", "--no-warnings", f"ytsearch1:{query}"], capture_output=True, text=True, timeout=40)
-        vid = r.stdout.strip().split('\n')[0]
-        if vid:
-            return f"https://youtu.be/{vid}"
+        import whisper
+        model = whisper.load_model("tiny")
+        result = model.transcribe("audio.mp3", language="ar")
+        text = result.get("text", "")
+        print(f"TRANSCRIBED: {text}")
+        try: os.remove("audio.mp3")
+        except: pass
+        return text
     except Exception as e:
-        print(f"SEARCH FAIL: {e}")
-    return None
+        print(f"WHISPER FAIL: {e}")
+        return ""
 
-def get_surah(title):
-    norm = normalize(title)
-    for v, s in VERSES.items():
-        if normalize(v) in norm:
-            return s
-    if 'سورة' in title:
-        return 'سورة ' + title.split('سورة')[-1].strip().split('|')[0].split('-')[0].strip()
-    return ""
+def get_exact_youtube_link_by_audio(audio_text):
+    norm_audio = normalize(audio_text)
+    # دور على الآية اللي اتقالت في الصوت
+    search_query = ""
+    for verse_norm, verse_orig in VERSES.items():
+        if normalize(verse_norm) in norm_audio or any(w in norm_audio for w in normalize(verse_norm).split()[:4]):
+            search_query = verse_orig
+            break
+    if not search_query:
+        # لو مش آية مشهورة، خد أول 8 كلمات من اللي اتقال
+        words = norm_audio.split()[:8]
+        search_query = " ".join(words)
+    if not search_query:
+        return None
+    print(f"SEARCH BY AUDIO: {search_query}")
+    try:
+        r = subprocess.run(["yt-dlp", "--dump-json", "--no-warnings", f"ytsearch3:{search_query} محمد عبادة"], capture_output=True, text=True, timeout=60)
+        for line in r.stdout.strip().split('\n'):
+            if not line.strip():
+                continue
+            try:
+                data = json.loads(line)
+                return f"https://youtu.be/{data.get('id')}", data.get('title', '')
+            except:
+                continue
+    except:
+        pass
+    return None, None
 
 @bot.message_handler(commands=['start'])
 def start(message):
@@ -83,7 +92,7 @@ def start(message):
         users.append(user_id)
         with open('users.json', 'w') as f:
             json.dump(users, f)
-    bot.reply_to(message, "ابعت لينك التلاوة من أي موقع، وهبعتلك نفس التلاوة من يوتيوب")
+    bot.reply_to(message, "ابعت لينك التلاوة من أي موقع، وهسمع الفيديو نفسه وأجيبلك لينكه بالظبط من يوتيوب")
 
 @bot.message_handler(commands=['stats'])
 def stats(message):
@@ -104,37 +113,15 @@ def handle_link(message):
     if 'http' not in text:
         bot.reply_to(message, "ابعت لينك التلاوة")
         return
-    bot.reply_to(message, "⏳ بجيبلك نفس الفيديو من يوتيوب...")
-    title = get_title(text)
-    print(f"TITLE: {title}")
-    if not title:
-        bot.reply_to(message, "معرفتش أتعرف على الفيديو ده")
+    bot.reply_to(message, "⏳ بسمع الفيديو نفسه... ثواني")
+    audio_text = transcribe_audio(text)
+    if not audio_text:
+        bot.reply_to(message, "معرفتش أسمع الفيديو ده، اللينك مقفول أو خاص")
         return
-    clean = clean_title(title)
-    clean_no_tashkeel = re.sub(r'[\u064B-\u0652\u0670\u0640]', '', clean)
-
-    # 1 - جرب نفس الفيديو بالظبط
-    link = search_youtube(f"{clean_no_tashkeel} محمد عبادة")
+    link, yt_title = get_exact_youtube_link_by_audio(audio_text)
     if link:
-        bot.reply_to(message, f"🎬 نفس التلاوة من يوتيوب:\n{link}")
-        return
-
-    # 2 - جرب بالآية من غير تشكيل
-    link2 = search_youtube(f"{normalize(clean)} محمد عبادة")
-    if link2:
-        bot.reply_to(message, f"🎬 نفس التلاوة من يوتيوب:\n{link2}")
-        return
-
-    # 3 - لو مش موجود على يوتيوب، جيب السورة كاملة
-    surah = get_surah(title)
-    if surah:
-        search = quote(f"{surah} الشيخ محمد عبادة كاملة")
-        full_link = f"https://www.youtube.com/results?search_query={search}"
-        bot.reply_to(message, f"⚠️ الفيديو ده مش موجود بنفس العنوان على يوتيوب\n\n🕋 بس جبتلك {surah} كاملة بصوت الشيخ محمد عبادة:\n{full_link}")
-        return
-
-    # 4 - آخر حل: لينك بحث بالعنوان نفسه
-    search = quote(f"{clean_no_tashkeel} محمد عبادة")
-    bot.reply_to(message, f"⚠️ ملقيتش نفس الفيديو بالظبط، بس دور هنا:\nhttps://www.youtube.com/results?search_query={search}")
+        bot.reply_to(message, f"🎬 نفس التلاوة بالظبط من يوتيوب:\n{link}\n\nسمعت فيها: {audio_text[:80]}...")
+    else:
+        bot.reply_to(message, "ملقيتش نفس التلاوة على يوتيوب")
 
 bot.infinity_polling()
