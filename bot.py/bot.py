@@ -1,139 +1,102 @@
-import os, uuid, yt_dlp, requests, re, base64, subprocess, sqlite3, shutil
+import os
+import re
+import asyncio
+from urllib.parse import urlparse
+import requests
+from bs4 import BeautifulSoup
 from telegram import Update
-from telegram.ext import Application, MessageHandler, filters, ContextTypes
+from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
+import yt_dlp
 
-TOKEN = os.getenv("TELEGRAM_TOKEN")
-GEMINI_KEY = os.getenv("GEMINI_API_KEY")
+TOKEN = os.getenv("TELEGRAM_BOT_TOKEN" "9205830744:AAFCY-awkKFsU4qEGW_foFGW2cx2Mb2b1c8"
 
-con = sqlite3.connect("bot.db", check_same_thread=False)
-cur = con.cursor()
-cur.execute("CREATE TABLE IF NOT EXISTS quran (surah TEXT, text TEXT)")
-cur.execute("CREATE TABLE IF NOT EXISTS recitations (surah TEXT PRIMARY KEY, link TEXT)")
-con.commit()
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message:
+        return
+    await update.message.reply_text(
+        "ابعتلي لينك أي تلاوة للشيخ محمد عبادة، وأنا أجيبلك لينكها من اليوتيوب 🎧"
+    )
 
-if cur.execute("SELECT COUNT(*) FROM quran").fetchone()[0] == 0:
-    print("بخزن القرآن...")
+
+def get_title(url: str) -> str:
     try:
-        r = requests.get("https://api.alquran.cloud/v1/quran/quran-uthmani", timeout=60).json()
-        for s in r['data']['surahs']:
-            for a in s['ayahs']:
-                cur.execute("INSERT INTO quran VALUES (?,?)", (s['name'], a['text']))
-        con.commit()
-    except Exception as e:
-        print(f"مشكلة القرآن: {e}")
-
-QURAN_LIST = cur.execute("SELECT surah, text FROM quran").fetchall()
-
-def clean_ar(t):
-    t = re.sub(r'[ًٌٍَُِّْٰـ]', '', t)
-    t = re.sub(r'[أإآ]', 'ا', t)
-    t = re.sub(r'ة', 'ه', t)
-    return t.strip()
-
-def find_surah(text):
-    ct = clean_ar(text)
-    words = ct.split()[:4]
-    if len(words) < 3:
+        r = requests.get(
+            url,
+            timeout=10,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; Bot/1.0)"},
+        )
+        r.raise_for_status()
+        soup = BeautifulSoup(r.text, "html.parser")
+        raw_title = soup.title.get_text(strip=True) if soup.title else ""
+        cleaned = re.sub(
+            r"[-|].*(mp3|quran|قرآن|استماع|تحميل).*", "", raw_title, flags=re.I
+        ).strip()
+        return cleaned
+    except Exception:
         return ""
-    for surah, qtext in QURAN_LIST:
-        cq = clean_ar(qtext)
-        if words[0] in cq and words[1] in cq:
-            return surah
-    return ""
 
-def get_recitation_link(surah):
-    row = cur.execute("SELECT link FROM recitations WHERE surah=?", (surah,)).fetchone()
-    if row:
-        return row[0]
-    opts = {'quiet': True, 'extract_flat': True}
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(f"ytsearch1:سورة {surah} site:youtube.com/@mohoobada", download=False)
-        if info and info.get('entries'):
-            link = "https://www.youtube.com/watch?v=" + info['entries'][0]['id']
-            cur.execute("INSERT OR REPLACE INTO recitations VALUES (?,?)", (surah, link))
-            con.commit()
-            return link
-    return "مش لقيت التلاوة في قناة تلاوات الشيخ محمد عبادة"
 
-def download_15s(url):
-    for f in os.listdir("."):
-        if f.startswith("audio_"):
-            try:
-                os.remove(f)
-            except:
-                pass
-    name = f"audio_{uuid.uuid4().hex[:8]}"
-    opts = {'format': 'bestaudio[filesize<5M]/bestaudio/best', 'outtmpl': f'{name}.%(ext)s',
-    'postprocessors': [{'key': 'FFmpegExtractAudio', 'preferredcodec': 'mp3'}],
-    'quiet': True, 'overwrites': True}
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        ydl.download([url])
-    full = f"{name}.mp3"
-    # لو ffmpeg مش موجود، رجع الملف كامل على طول
-    if not shutil.which("ffmpeg"):
-        print("ffmpeg مش موجود، هستخدم الملف كامل")
-        return full
-    short = f"{name}_s.mp3"
-    subprocess.run(["ffmpeg", "-y", "-i", full, "-t", "15", short], capture_output=True)
-    if os.path.exists(short) and os.path.getsize(short) > 1000:
-        try:
-            os.remove(full)
-        except:
-            pass
-        return short
-    return full
-
-def gemini_transcribe(path):
+def search_youtube(query: str) -> str | None:
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "noplaylist": True,
+    }
     try:
-        size = os.path.getsize(path)
-        print(f"حجم الملف: {size}")
-        if size < 1000:
-            return "الملف فاضي - yt-dlp معرفش ينزل اللينك"
-        with open(path, "rb") as f:
-            b64 = base64.b64encode(f.read()).decode()
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}"
-        data = {"contents": [{"parts": [{"text": "فرغ التلاوة بالعربي فقط"}, {"inline_data": {"mime_type": "audio/mp3", "data": b64}}]}]}
-        r = requests.post(url, json=data, timeout=60).json()
-        print(f"رد Gemini: {r}")
-        try:
-            result = r['candidates'][0]['content']['parts'][0]['text']
-            return result
-        except:
-            return f"خطأ Gemini: {r}"
-    except Exception as e:
-        return f"خطأ في التفريغ: {e}"
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(f"ytsearch1:{query}", download=False)
+            entries = (info or {}).get("entries") or []
+            if entries and isinstance(entries[0], dict):
+                return entries[0].get("webpage_url") or entries[0].get("url")
+    except Exception:
+        return None
+    return None
+
+
+def is_valid_url(text: str) -> bool:
+    try:
+        parsed = urlparse(text)
+        return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+    except Exception:
+        return False
+
 
 async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = update.message
-    await msg.reply_text("سمعته... ⏳")
-    try:
-        if msg.text and "http" in msg.text:
-            path = download_15s(msg.text)
-        elif msg.voice or msg.video or msg.audio:
-            f = await (msg.voice or msg.video or msg.audio).get_file()
-            path = f"audio_{uuid.uuid4().hex[:8]}.mp3"
-            await f.download_to_drive(path)
-        else:
-            return
-        text = gemini_transcribe(path)
-        if not text or text.startswith("الملف فاضي") or text.startswith("خطأ"):
-            await msg.reply_text(f"مشكلة في السمع:\n{text}")
-            return
-        surah = find_surah(text)
-        if not surah:
-            await msg.reply_text(f"سمعت: {text}\nبس معرفتش أحدد السورة")
-            return
-        link = get_recitation_link(surah)
-        await msg.reply_text(f"🎧 سمعت:\n{text}\n\n📖 السورة:\nسورة {surah}\n\n🎙️ لينك التلاوة نفسها:\n{link}")
-        try:
-            os.remove(path)
-        except:
-            pass
-    except Exception as e:
-        await msg.reply_text(f"حصل مشكلة: {e}")
+    if not update.message or not update.message.text:
+        return
 
-if __name__ == "__main__":
+    url = update.message.text.strip()
+    if not is_valid_url(url):
+        await update.message.reply_text("ابعت لينك صحيح (يبدأ بـ http أو https)، مش اسم")
+        return
+
+    await update.message.reply_text("بدور عليها على يوتيوب... ⏳")
+
+    title = await asyncio.to_thread(get_title, url)
+    if not title:
+        slug = urlparse(url).path.rstrip("/").split("/")[-1]
+        title = re.sub(r"[-_]+", " ", slug).strip() or "تلاوة"
+
+    query = f"محمد عبادة {title}"
+    link = await asyncio.to_thread(search_youtube, query)
+
+    if link:
+        await update.message.reply_text(f"لقيتها 🎧\n{title}\n{link}")
+    else:
+        await update.message.reply_text("ملقيتهاش على يوتيوب، جرب لينك تاني")
+
+
+def main():
+    if not TOKEN or TOKEN == "حط_التوكن_بتاعك_هنا":
+        raise ValueError("يرجى ضبط TELEGRAM_BOT_TOKEN أو وضع توكن البوت الصحيح.")
+
     app = Application.builder().token(TOKEN).build()
-    app.add_handler(MessageHandler(filters.TEXT | filters.VOICE | filters.VIDEO | filters.AUDIO, handle))
-    print("Bot is running...")
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle))
+    print("البوت شغال...")
     app.run_polling()
+
+
+if name == "main":
+    main()
