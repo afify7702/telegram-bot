@@ -33,7 +33,8 @@ def clean_ar(t):
 def find_surah(text):
     ct = clean_ar(text)
     words = ct.split()[:4]
-    if len(words) < 3: return ""
+    if len(words) < 3:
+        return ""
     for surah, qtext in QURAN_LIST:
         cq = clean_ar(qtext)
         if words[0] in cq and words[1] in cq:
@@ -42,10 +43,10 @@ def find_surah(text):
 
 def get_recitation_link(surah):
     row = cur.execute("SELECT link FROM recitations WHERE surah=?", (surah,)).fetchone()
-    if row: return row[0]
+    if row:
+        return row[0]
     opts = {'quiet': True, 'extract_flat': True}
     with yt_dlp.YoutubeDL(opts) as ydl:
-        # قناة تلاوات الشيخ محمد عبادة بس - @mohoobada
         info = ydl.extract_info(f"ytsearch1:سورة {surah} site:youtube.com/@mohoobada", download=False)
         if info and info.get('entries'):
             link = "https://www.youtube.com/watch?v=" + info['entries'][0]['id']
@@ -57,24 +58,38 @@ def get_recitation_link(surah):
 def download_15s(url):
     for f in os.listdir("."):
         if f.startswith("audio_"):
-            try: os.remove(f)
-            except: pass
+            try:
+                os.remove(f)
+            except:
+                pass
     name = f"audio_{uuid.uuid4().hex[:8]}"
-    opts = {'format':'bestaudio[filesize<5M]/bestaudio/best','outtmpl':f'{name}.%(ext)s',
-    'postprocessors':[{'key':'FFmpegExtractAudio','preferredcodec':'mp3'}],'quiet':True,'overwrites':True}
-    with yt_dlp.YoutubeDL(opts) as ydl: ydl.download([url])
+    opts = {'format': 'bestaudio[filesize<5M]/bestaudio/best', 'outtmpl': f'{name}.%(ext)s',
+    'postprocessors': [{'key': 'FFmpegExtractAudio', 'preferredcodec': 'mp3'}],
+    'quiet': True, 'overwrites': True}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        ydl.download([url])
     full = f"{name}.mp3"
     short = f"{name}_s.mp3"
-    subprocess.run(["ffmpeg","-y","-i",full,"-t","15",short], capture_output=True)
-    return short if os.path.exists(short) else full
+    subprocess.run(["ffmpeg", "-y", "-i", full, "-t", "15", short], capture_output=True)
+    if os.path.exists(short):
+        try:
+            os.remove(full)
+        except:
+            pass
+        return short
+    return full
 
 def gemini_transcribe(path):
-    with open(path,"rb") as f: b64 = base64.b64encode(f.read()).decode()
+    with open(path, "rb") as f:
+        b64 = base64.b64encode(f.read()).decode()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_KEY}"
-    data = {"contents":[{"parts":[{"text":"فرغ التلاوة بالعربي فقط"},{"inline_data":{"mime_type":"audio/mp3","data":b64}}]}]}
+    data = {"contents": [{"parts": [{"text": "فرغ التلاوة بالعربي فقط"}, {"inline_data": {"mime_type": "audio/mp3", "data": b64}}]}]}
     r = requests.post(url, json=data, timeout=60).json()
-    try: return r['candidates'][0]['content']['parts'][0]['text']
-    except: return ""
+    try:
+        result = r['candidates'][0]['content']['parts'][0]['text']
+        return result
+    except:
+        return ""
 
 async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
@@ -86,8 +101,27 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f = await (msg.voice or msg.video or msg.audio).get_file()
             path = f"audio_{uuid.uuid4().hex[:8]}.mp3"
             await f.download_to_drive(path)
-        else: return
+        else:
+            return
         text = gemini_transcribe(path)
         if not text:
             await msg.reply_text("معرفتش أسمع المقطع، ابعت لينك تاني أوضح")
             return
+        surah = find_surah(text)
+        if not surah:
+            await msg.reply_text(f"سمعت: {text}\nبس معرفتش أحدد السورة")
+            return
+        link = get_recitation_link(surah)
+        await msg.reply_text(f"🎧 سمعت:\n{text}\n\n📖 السورة:\nسورة {surah}\n\n🎙️ لينك التلاوة نفسها:\n{link}")
+        try:
+            os.remove(path)
+        except:
+            pass
+    except Exception as e:
+        await msg.reply_text(f"حصل مشكلة: {e}")
+
+if __name__ == "__main__":
+    app = Application.builder().token(TOKEN).build()
+    app.add_handler(MessageHandler(filters.TEXT | filters.VOICE | filters.VIDEO | filters.AUDIO, handle))
+    print("Bot is running...")
+    app.run_polling()
