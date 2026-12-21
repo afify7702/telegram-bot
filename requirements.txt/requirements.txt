@@ -1,1 +1,6 @@
+python-telegram-bot==20.7
+yt-dlp
+faster-whisper
+requests
+beautifulsoup4
 pyTelegramBotAPI
