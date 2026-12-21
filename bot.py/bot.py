@@ -1,4 +1,4 @@
-import os, uuid, yt_dlp, requests, re, base64, subprocess, sqlite3
+import os, uuid, yt_dlp, requests, re, base64, subprocess, sqlite3, shutil
 from telegram import Update
 from telegram.ext import Application, MessageHandler, filters, ContextTypes
 
@@ -69,9 +69,13 @@ def download_15s(url):
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.download([url])
     full = f"{name}.mp3"
+    # لو ffmpeg مش موجود، رجع الملف كامل على طول
+    if not shutil.which("ffmpeg"):
+        print("ffmpeg مش موجود، هستخدم الملف كامل")
+        return full
     short = f"{name}_s.mp3"
     subprocess.run(["ffmpeg", "-y", "-i", full, "-t", "15", short], capture_output=True)
-    if os.path.exists(short):
+    if os.path.exists(short) and os.path.getsize(short) > 1000:
         try:
             os.remove(full)
         except:
@@ -80,16 +84,24 @@ def download_15s(url):
     return full
 
 def gemini_transcribe(path):
-    with open(path, "rb") as f:
-        b64 = base64.b64encode(f.read()).decode()
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_KEY}"
-    data = {"contents": [{"parts": [{"text": "فرغ التلاوة بالعربي فقط"}, {"inline_data": {"mime_type": "audio/mp3", "data": b64}}]}]}
-    r = requests.post(url, json=data, timeout=60).json()
     try:
-        result = r['candidates'][0]['content']['parts'][0]['text']
-        return result
-    except:
-        return ""
+        size = os.path.getsize(path)
+        print(f"حجم الملف: {size}")
+        if size < 1000:
+            return "الملف فاضي - yt-dlp معرفش ينزل اللينك"
+        with open(path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode()
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}"
+        data = {"contents": [{"parts": [{"text": "فرغ التلاوة بالعربي فقط"}, {"inline_data": {"mime_type": "audio/mp3", "data": b64}}]}]}
+        r = requests.post(url, json=data, timeout=60).json()
+        print(f"رد Gemini: {r}")
+        try:
+            result = r['candidates'][0]['content']['parts'][0]['text']
+            return result
+        except:
+            return f"خطأ Gemini: {r}"
+    except Exception as e:
+        return f"خطأ في التفريغ: {e}"
 
 async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
@@ -104,8 +116,8 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             return
         text = gemini_transcribe(path)
-        if not text:
-            await msg.reply_text("معرفتش أسمع المقطع، ابعت لينك تاني أوضح")
+        if not text or text.startswith("الملف فاضي") or text.startswith("خطأ"):
+            await msg.reply_text(f"مشكلة في السمع:\n{text}")
             return
         surah = find_surah(text)
         if not surah:
