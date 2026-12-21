@@ -1,13 +1,10 @@
-import os, yt_dlp, requests
-from groq import Groq
+import os, yt_dlp, requests, json
 from telegram import Update
 from telegram.ext import Application, MessageHandler, filters, ContextTypes
 
 TOKEN = os.getenv("TELEGRAM_TOKEN")
 GROQ_KEY = os.getenv("GROQ_API_KEY")
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
-
-groq = Groq(api_key=GROQ_KEY)
 
 def download_audio(url):
     opts = {'format':'bestaudio/best','outtmpl':'audio.%(ext)s',
@@ -16,13 +13,17 @@ def download_audio(url):
     return "audio.mp3"
 
 def transcribe(path):
+    # بنكلم Groq من غير مكتبة groq
     with open(path,"rb") as f:
-        return groq.audio.transcriptions.create(model="whisper-large-v3-turbo", file=f, language="ar", response_format="text")
+        r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions",
+        headers={"Authorization": f"Bearer {GROQ_KEY}"},
+        files={"file": f},
+        data={"model":"whisper-large-v3-turbo","language":"ar"})
+        return r.json().get("text","")
 
 def identify_ayah(text):
-    # بيستخدم Gemini عشان يجيب السورة والآية
     url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_KEY}"
-    prompt = f"هذا تفريغ تلاوة قرآن، ممكن يكون فيه أخطاء تشكيل. حدد السورة ورقم الآية فقط، وارجع بصيغة: السورة - الآية. التفريغ: {text}"
+    prompt = f"هذا تفريغ تلاوة قرآن، حدد السورة ورقم الآية فقط. التفريغ: {text}"
     r = requests.post(url, json={"contents":[{"parts":[{"text":prompt}]}]}).json()
     try: return r['candidates'][0]['content']['parts'][0]['text']
     except: return text[:200]
