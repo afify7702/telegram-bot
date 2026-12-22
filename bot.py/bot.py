@@ -18,7 +18,7 @@ from telegram.ext import (
     filters,
 )
 
-TOKEN = ("9205830744:AAFCY-awkKFsU4qEGW_foFGW2cx2Mb2b1c8")
+TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 MAX_FILE_SIZE = 49 * 1024 * 1024
 DOWNLOAD_TIMEOUT = 300
 
@@ -32,7 +32,8 @@ logger = logging.getLogger(__name__)
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message:
         await update.message.reply_text(
-            "أهلاً! ابعت لينك تلاوة للشيخ وسأبحث عنها يوتيوب.")
+            "أهلاً! ابعت رابط صفحة وسأبحث عن فيديو مناسب على يوتيوب."
+        )
 
 
 def get_title(url: str) -> str:
