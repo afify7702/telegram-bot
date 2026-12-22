@@ -26,7 +26,7 @@ logging.basicConfig(
     format="%(asctime)s - %(levelname)s - %(name)s - %(message)s",
     level=logging.INFO,
 )
-logger = logging.getLogger(__الشيخ محمد عبادة__)
+logger = logging.getLogger(__الشيخممحمدعبادة__)
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
