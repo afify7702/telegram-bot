@@ -18,7 +18,7 @@ from telegram.ext import (
     filters,
 )
 
-TOKEN = os.getenv("9205830744:AAFCY-awkKFsU4qEGW_foFGW2cx2Mb2b1c8")
+TOKEN = ("9205830744:AAFCY-awkKFsU4qEGW_foFGW2cx2Mb2b1c8")
 MAX_FILE_SIZE = 49 * 1024 * 1024
 DOWNLOAD_TIMEOUT = 300
 
