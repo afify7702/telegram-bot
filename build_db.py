@@ -2,6 +2,13 @@ import yt_dlp, librosa, numpy as np, json, os, re, glob, urllib.request, zipfile
 
 CHANNEL_URL = "https://www.youtube.com/@mohoobada/videos"
 
+# امسح متغيرات السيرفر اللي بتعمل مشكلة مع Deno
+for k in list(os.environ.keys()):
+    if k.startswith("FADEHOST"):
+        del os.environ[k]
+os.environ["DENO_NO_UPDATE_CHECK"] = "1"
+os.environ["NO_COLOR"] = "1"
+
 if not os.path.exists("deno"):
     print("بنزل Deno...")
     try:
@@ -15,15 +22,6 @@ if not os.path.exists("deno"):
         print("Deno جاهز")
     except Exception as e:
         print(f"Deno منزلش: {e}")
-
-with open("deno_run.sh", "w") as f:
-    f.write('#!/bin/sh\n')
-    f.write('DENO="' + os.path.abspath("deno") + '"\n')
-    f.write('case "$1" in\n')
-    f.write('  run|eval) cmd="$1"; shift; exec "$DENO" "$cmd" --allow-all "$@" ;;\n')
-    f.write('  *) exec "$DENO" "$@" ;;\n')
-    f.write('esac\n')
-os.chmod("deno_run.sh", 0o755)
 
 _ck = os.environ.get("YT_COOKIES", "").replace("\\n", "\n").strip()
 if _ck:
@@ -39,7 +37,7 @@ else:
     print("تحذير: مفيش YT_COOKIES")
 
 OPTS = {
-    'js_runtimes': {'deno': {'path': os.path.abspath("deno_run.sh")}},
+    'js_runtimes': {'deno': {'path': os.path.abspath("deno")}},
     'remote_components': ['ejs:github'],
 }
 if os.path.exists("cookies.txt"):
