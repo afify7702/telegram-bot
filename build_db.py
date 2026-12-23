@@ -2,7 +2,6 @@ import yt_dlp, librosa, numpy as np, json, os, re, glob, urllib.request, zipfile
 
 CHANNEL_URL = "https://www.youtube.com/@mohoobada/videos"
 
-# نزل Deno عشان يوتيوب محتاجه
 if not os.path.exists("deno"):
     print("بنزل Deno...")
     try:
@@ -16,6 +15,11 @@ if not os.path.exists("deno"):
         print("Deno جاهز")
     except Exception as e:
         print(f"Deno منزلش: {e}")
+
+# ملف وسيط يدي Deno الصلاحيات اللي محتاجها
+with open("deno_run.sh", "w") as f:
+    f.write('#!/bin/sh\nexec "' + os.path.abspath("deno") + '" --allow-all "$@"\n')
+os.chmod("deno_run.sh", 0o755)
 
 _ck = os.environ.get("YT_COOKIES", "").replace("\\n", "\n").strip()
 if _ck:
@@ -31,7 +35,7 @@ else:
     print("تحذير: مفيش YT_COOKIES")
 
 OPTS = {
-    'js_runtimes': {'deno': {'path': os.path.abspath("deno")}},
+    'js_runtimes': {'deno': {'path': os.path.abspath("deno_run.sh")}},
     'remote_components': ['ejs:github'],
 }
 if os.path.exists("cookies.txt"):
