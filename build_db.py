@@ -98,7 +98,7 @@ def process(v):
             except:
                 pass
 
-with ThreadPoolExecutor(max_workers=3) as ex:
+with ThreadPoolExecutor(max_workers=2) as ex:
     list(ex.map(process, videos))
 
 print(f"خلصت! نجح {len(db)} من {len(videos)}")
