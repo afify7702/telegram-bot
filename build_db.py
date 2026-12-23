@@ -1,6 +1,5 @@
-import yt_dlp, librosa, numpy as np, json, os, re, glob, urllib.request, zipfile, stat, subprocess, threading
+import yt_dlp, librosa, numpy as np, json, os, re, glob, urllib.request, zipfile, stat, subprocess
 import imageio_ffmpeg
-from concurrent.futures import ThreadPoolExecutor
 
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 
@@ -49,12 +48,10 @@ if os.path.exists("fingerprints.json"):
 done = {v["youtube_link"] for v in db}
 print(f"هنكمل من {len(db)}")
 
-lock = threading.Lock()
-
-def process(v):
+for v in videos:
     link = f"https://www.youtube.com/watch?v={v['id']}"
     if link in done:
-        return
+        continue
     title = v.get('title', '')
     print(f"بعمل بصمة لـ: {title}", flush=True)
     base = f"temp_{v['id']}"
@@ -67,28 +64,30 @@ def process(v):
             'outtmpl': base + '.%(ext)s',
             'quiet': True,
             'noprogress': True,
-            'concurrent_fragment_downloads': 4,
+            'concurrent_fragment_downloads': 8,
         }) as ydl2:
             ydl2.download([link])
-        files = [f for f in glob.glob(base + ".*") if not f.endswith(".wav")]
+        files = glob.glob(base + ".*")
         if not files:
             raise Exception("الملف منزلش")
-        subprocess.run([FFMPEG, "-y", "-i", files[0], "-ar", "22050", "-ac", "1", base + ".wav"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-        y, sr = librosa.load(base + ".wav", sr=22050)
+        raw = subprocess.run(
+            [FFMPEG, "-v", "quiet", "-i", files[0], "-ar", "22050", "-ac", "1", "-f", "f32le", "-"],
+            stdout=subprocess.PIPE, check=True
+        ).stdout
+        y = np.frombuffer(raw, dtype=np.float32)
+        sr = 22050
         mfcc = librosa.feature.mfcc(y=y, sr=sr)
         frames_per_chunk = int(sr * 10 / 512)
         fingerprints = []
         for start in range(0, mfcc.shape[1] - frames_per_chunk + 1, frames_per_chunk // 2):
             fp = np.mean(mfcc[:, start:start + frames_per_chunk], axis=1).tolist()
             fingerprints.append(fp)
-        del y, mfcc
-        with lock:
-            db.append({"title": title, "youtube_link": link, "fingerprints": fingerprints})
-            done.add(link)
-            with open("fingerprints.json", "w", encoding="utf-8") as f:
-                json.dump(db, f, ensure_ascii=False)
-            print(f"نجح، وبقى عندنا {len(db)} وعدد الحتت {len(fingerprints)}", flush=True)
+        del y, mfcc, raw
+        db.append({"title": title, "youtube_link": link, "fingerprints": fingerprints})
+        done.add(link)
+        with open("fingerprints.json", "w", encoding="utf-8") as f:
+            json.dump(db, f, ensure_ascii=False)
+        print(f"نجح، وبقى عندنا {len(db)} وعدد الحتت {len(fingerprints)}", flush=True)
     except Exception as e:
         print(f"فشل في {link}: {e}", flush=True)
     finally:
@@ -97,8 +96,5 @@ def process(v):
                 os.remove(old)
             except:
                 pass
-
-with ThreadPoolExecutor(max_workers=2) as ex:
-    list(ex.map(process, videos))
 
 print(f"خلصت! نجح {len(db)} من {len(videos)}")
