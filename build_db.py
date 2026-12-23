@@ -1,4 +1,7 @@
-import yt_dlp, librosa, numpy as np, json, os, re, glob, urllib.request, zipfile, stat
+import yt_dlp, librosa, numpy as np, json, os, re, glob, urllib.request, zipfile, stat, subprocess
+import imageio_ffmpeg
+
+FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 
 for k in list(os.environ):
     if k.startswith("FADEHOST") or k in ("NODE_OPTIONS", "NODE_PATH"):
@@ -29,7 +32,7 @@ if _ck:
         f.write("# Netscape HTTP Cookie File\n" + "\n".join(lines) + "\n")
     print(f"الكوكيز جاهزة: {len(lines)} كوكي")
 
-OPTS = {'js_runtimes': {'bun': {'path': BUN_PATH}}}
+OPTS = {'js_runtimes': {'bun': {'path': BUN_PATH}}, 'ffmpeg_location': FFMPEG}
 if os.path.exists("cookies.txt"):
     OPTS["cookiefile"] = "cookies.txt"
 
@@ -48,16 +51,18 @@ for v in videos:
             os.remove(old)
         with yt_dlp.YoutubeDL({
             **OPTS,
-            'format': '139/249/140/251/bestaudio[ext=m4a]/bestaudio',
+            'format': '139/249/140/251/bestaudio',
             'outtmpl': 'temp_audio.%(ext)s',
             'quiet': True,
             'noprogress': True,
         }) as ydl2:
             ydl2.download([link])
-        files = glob.glob("temp_audio.*")
+        files = [f for f in glob.glob("temp_audio.*") if not f.endswith(".wav")]
         if not files:
             raise Exception("الملف منزلش")
-        y, sr = librosa.load(files[0], sr=22050)
+        subprocess.run([FFMPEG, "-y", "-i", files[0], "-ar", "22050", "-ac", "1", "temp_audio.wav"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        y, sr = librosa.load("temp_audio.wav", sr=22050)
         fingerprints = []
         step = sr * 10
         for start in range(0, len(y) - step + 1, step):
@@ -65,7 +70,8 @@ for v in videos:
             fp = np.mean(librosa.feature.mfcc(y=chunk, sr=sr), axis=1).tolist()
             fingerprints.append(fp)
         db.append({"title": title, "youtube_link": link, "fingerprints": fingerprints})
-        os.remove(files[0])
+        for old in glob.glob("temp_audio.*"):
+            os.remove(old)
         with open("fingerprints.json", "w", encoding="utf-8") as f:
             json.dump(db, f, ensure_ascii=False)
         print(f"نجح، وبقى عندنا {len(db)} وعدد الحتت {len(fingerprints)}")
