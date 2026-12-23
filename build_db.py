@@ -1,5 +1,6 @@
-import yt_dlp, librosa, numpy as np, json, os, re, glob, urllib.request, zipfile, stat, subprocess
+import yt_dlp, librosa, numpy as np, json, os, re, glob, urllib.request, zipfile, stat, subprocess, threading
 import imageio_ffmpeg
+from concurrent.futures import ThreadPoolExecutor
 
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 
@@ -42,41 +43,62 @@ with yt_dlp.YoutubeDL({**OPTS, 'quiet': True, 'extract_flat': True}) as ydl:
     print(f"لقيت {len(videos)} فيديو")
 
 db = []
-for v in videos:
+if os.path.exists("fingerprints.json"):
+    with open("fingerprints.json", encoding="utf-8") as f:
+        db = json.load(f)
+done = {v["youtube_link"] for v in db}
+print(f"هنكمل من {len(db)}")
+
+lock = threading.Lock()
+
+def process(v):
     link = f"https://www.youtube.com/watch?v={v['id']}"
+    if link in done:
+        return
     title = v.get('title', '')
-    print(f"بعمل بصمة لـ: {title}")
+    print(f"بعمل بصمة لـ: {title}", flush=True)
+    base = f"temp_{v['id']}"
     try:
-        for old in glob.glob("temp_audio.*"):
+        for old in glob.glob(base + ".*"):
             os.remove(old)
         with yt_dlp.YoutubeDL({
             **OPTS,
-            'format': '139/249/140/251/bestaudio',
-            'outtmpl': 'temp_audio.%(ext)s',
+            'format': '249/139/250/140/bestaudio',
+            'outtmpl': base + '.%(ext)s',
             'quiet': True,
             'noprogress': True,
+            'concurrent_fragment_downloads': 4,
         }) as ydl2:
             ydl2.download([link])
-        files = [f for f in glob.glob("temp_audio.*") if not f.endswith(".wav")]
+        files = [f for f in glob.glob(base + ".*") if not f.endswith(".wav")]
         if not files:
             raise Exception("الملف منزلش")
-        subprocess.run([FFMPEG, "-y", "-i", files[0], "-ar", "22050", "-ac", "1", "temp_audio.wav"],
+        subprocess.run([FFMPEG, "-y", "-i", files[0], "-ar", "22050", "-ac", "1", base + ".wav"],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-        y, sr = librosa.load("temp_audio.wav", sr=22050)
+        y, sr = librosa.load(base + ".wav", sr=22050)
+        mfcc = librosa.feature.mfcc(y=y, sr=sr)
+        frames_per_chunk = int(sr * 10 / 512)
         fingerprints = []
-        step = sr * 10
-        for start in range(0, len(y) - step + 1, step):
-            chunk = y[start:start + step]
-            fp = np.mean(librosa.feature.mfcc(y=chunk, sr=sr), axis=1).tolist()
+        for start in range(0, mfcc.shape[1] - frames_per_chunk + 1, frames_per_chunk // 2):
+            fp = np.mean(mfcc[:, start:start + frames_per_chunk], axis=1).tolist()
             fingerprints.append(fp)
-        db.append({"title": title, "youtube_link": link, "fingerprints": fingerprints})
-        for old in glob.glob("temp_audio.*"):
-            os.remove(old)
-        with open("fingerprints.json", "w", encoding="utf-8") as f:
-            json.dump(db, f, ensure_ascii=False)
-        print(f"نجح، وبقى عندنا {len(db)} وعدد الحتت {len(fingerprints)}")
+        del y, mfcc
+        with lock:
+            db.append({"title": title, "youtube_link": link, "fingerprints": fingerprints})
+            done.add(link)
+            with open("fingerprints.json", "w", encoding="utf-8") as f:
+                json.dump(db, f, ensure_ascii=False)
+            print(f"نجح، وبقى عندنا {len(db)} وعدد الحتت {len(fingerprints)}", flush=True)
     except Exception as e:
-        print(f"فشل في {link}: {e}")
-        continue
+        print(f"فشل في {link}: {e}", flush=True)
+    finally:
+        for old in glob.glob(base + ".*"):
+            try:
+                os.remove(old)
+            except:
+                pass
+
+with ThreadPoolExecutor(max_workers=3) as ex:
+    list(ex.map(process, videos))
 
 print(f"خلصت! نجح {len(db)} من {len(videos)}")
