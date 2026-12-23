@@ -1,6 +1,21 @@
-import yt_dlp, librosa, numpy as np, json, os, re, glob
+import yt_dlp, librosa, numpy as np, json, os, re, glob, urllib.request, zipfile, stat
 
 CHANNEL_URL = "https://www.youtube.com/@mohoobada/videos"
+
+# نزل Deno عشان يوتيوب محتاجه
+if not os.path.exists("deno"):
+    print("بنزل Deno...")
+    try:
+        urllib.request.urlretrieve(
+            "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip",
+            "deno.zip"
+        )
+        with zipfile.ZipFile("deno.zip") as z:
+            z.extractall(".")
+        os.chmod("deno", os.stat("deno").st_mode | stat.S_IEXEC)
+        print("Deno جاهز")
+    except Exception as e:
+        print(f"Deno منزلش: {e}")
 
 _ck = os.environ.get("YT_COOKIES", "").replace("\\n", "\n").strip()
 if _ck:
@@ -16,7 +31,8 @@ else:
     print("تحذير: مفيش YT_COOKIES")
 
 OPTS = {
-    'extractor_args': {'youtube': {'player_client': ['tv', 'android', 'web']}}
+    'js_runtimes': {'deno': {'path': os.path.abspath("deno")}},
+    'remote_components': ['ejs:github'],
 }
 if os.path.exists("cookies.txt"):
     OPTS["cookiefile"] = "cookies.txt"
