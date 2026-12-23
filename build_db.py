@@ -1,21 +1,6 @@
-import yt_dlp, librosa, numpy as np, json, os, re, glob, urllib.request, tarfile
+import yt_dlp, librosa, numpy as np, json, os, re, glob
 
 CHANNEL_URL = "https://www.youtube.com/@mohoobada/videos"
-NODE_DIR = "node-v22.14.0-linux-x64"
-NODE_PATH = os.path.abspath(os.path.join(NODE_DIR, "bin", "node"))
-
-if not os.path.exists(NODE_PATH):
-    print("بنزل Node...")
-    try:
-        urllib.request.urlretrieve(
-            "https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-x64.tar.xz",
-            "node.tar.xz"
-        )
-        with tarfile.open("node.tar.xz") as t:
-            t.extractall(".")
-        print("Node جاهز")
-    except Exception as e:
-        print(f"Node منزلش: {e}")
 
 _ck = os.environ.get("YT_COOKIES", "").replace("\\n", "\n").strip()
 if _ck:
@@ -30,10 +15,7 @@ if _ck:
 else:
     print("تحذير: مفيش YT_COOKIES")
 
-OPTS = {
-    'js_runtimes': {'node': {'path': NODE_PATH}},
-    'remote_components': ['ejs:github'],
-}
+OPTS = {}
 if os.path.exists("cookies.txt"):
     OPTS["cookiefile"] = "cookies.txt"
 
