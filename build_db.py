@@ -46,18 +46,29 @@ for v in videos:
     try:
         for old in glob.glob("temp_audio.*"):
             os.remove(old)
-        with yt_dlp.YoutubeDL({**OPTS, 'format': 'bestaudio/best', 'outtmpl': 'temp_audio.%(ext)s', 'quiet': True}) as ydl2:
+        with yt_dlp.YoutubeDL({
+            **OPTS,
+            'format': '139/249/140/251/bestaudio[ext=m4a]/bestaudio',
+            'outtmpl': 'temp_audio.%(ext)s',
+            'quiet': True,
+            'noprogress': True,
+        }) as ydl2:
             ydl2.download([link])
         files = glob.glob("temp_audio.*")
         if not files:
             raise Exception("الملف منزلش")
-        y, sr = librosa.load(files[0], sr=22050, duration=30)
-        fingerprint = np.mean(librosa.feature.mfcc(y=y, sr=sr), axis=1).tolist()
-        db.append({"title": title, "youtube_link": link, "fingerprint": fingerprint})
+        y, sr = librosa.load(files[0], sr=22050)
+        fingerprints = []
+        step = sr * 10
+        for start in range(0, len(y) - step + 1, step):
+            chunk = y[start:start + step]
+            fp = np.mean(librosa.feature.mfcc(y=chunk, sr=sr), axis=1).tolist()
+            fingerprints.append(fp)
+        db.append({"title": title, "youtube_link": link, "fingerprints": fingerprints})
         os.remove(files[0])
         with open("fingerprints.json", "w", encoding="utf-8") as f:
             json.dump(db, f, ensure_ascii=False)
-        print(f"نجح، وبقى عندنا {len(db)}")
+        print(f"نجح، وبقى عندنا {len(db)} وعدد الحتت {len(fingerprints)}")
     except Exception as e:
         print(f"فشل في {link}: {e}")
         continue
