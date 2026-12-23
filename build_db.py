@@ -1,4 +1,4 @@
-import yt_dlp, librosa, numpy as np, json, os, re, glob, urllib.request, zipfile, stat, subprocess
+import yt_dlp, librosa, numpy as np, json, os, re, glob, urllib.request, zipfile, stat, subprocess, gc
 import imageio_ffmpeg
 
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -48,6 +48,32 @@ if os.path.exists("fingerprints.json"):
 done = {v["youtube_link"] for v in db}
 print(f"هنكمل من {len(db)}")
 
+SR = 22050
+CHUNK = SR * 10
+STEP = SR * 5
+
+def fingerprint_file(path):
+    proc = subprocess.Popen(
+        [FFMPEG, "-v", "quiet", "-i", path, "-ar", str(SR), "-ac", "1", "-f", "s16le", "-"],
+        stdout=subprocess.PIPE
+    )
+    fingerprints = []
+    buf = np.empty(0, dtype=np.float32)
+    while True:
+        raw = proc.stdout.read(STEP * 2)
+        if not raw:
+            break
+        piece = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+        buf = np.concatenate([buf, piece])
+        while len(buf) >= CHUNK:
+            mfcc = librosa.feature.mfcc(y=buf[:CHUNK], sr=SR)
+            fingerprints.append(np.mean(mfcc, axis=1).tolist())
+            buf = buf[STEP:]
+        if len(piece) < STEP:
+            break
+    proc.wait()
+    return fingerprints
+
 for v in videos:
     link = f"https://www.youtube.com/watch?v={v['id']}"
     if link in done:
@@ -70,19 +96,9 @@ for v in videos:
         files = glob.glob(base + ".*")
         if not files:
             raise Exception("الملف منزلش")
-        raw = subprocess.run(
-            [FFMPEG, "-v", "quiet", "-i", files[0], "-ar", "22050", "-ac", "1", "-f", "f32le", "-"],
-            stdout=subprocess.PIPE, check=True
-        ).stdout
-        y = np.frombuffer(raw, dtype=np.float32)
-        sr = 22050
-        mfcc = librosa.feature.mfcc(y=y, sr=sr)
-        frames_per_chunk = int(sr * 10 / 512)
-        fingerprints = []
-        for start in range(0, mfcc.shape[1] - frames_per_chunk + 1, frames_per_chunk // 2):
-            fp = np.mean(mfcc[:, start:start + frames_per_chunk], axis=1).tolist()
-            fingerprints.append(fp)
-        del y, mfcc, raw
+        fingerprints = fingerprint_file(files[0])
+        if not fingerprints:
+            raise Exception("مفيش بصمات طلعت")
         db.append({"title": title, "youtube_link": link, "fingerprints": fingerprints})
         done.add(link)
         with open("fingerprints.json", "w", encoding="utf-8") as f:
@@ -96,5 +112,6 @@ for v in videos:
                 os.remove(old)
             except:
                 pass
+        gc.collect()
 
 print(f"خلصت! نجح {len(db)} من {len(videos)}")
