@@ -1,21 +1,22 @@
 import yt_dlp, librosa, numpy as np, json, os, re, glob, urllib.request, zipfile, stat
 
-CHANNEL_URL = "https://www.youtube.com/@mohoobada/videos"
-QJS_PATH = os.path.abspath("qjs")
+for k in list(os.environ):
+    if k.startswith("FADEHOST") or k in ("NODE_OPTIONS", "NODE_PATH"):
+        del os.environ[k]
 
-if not os.path.exists(QJS_PATH):
-    print("بنزل QuickJS...")
-    try:
-        urllib.request.urlretrieve(
-            "https://bellard.org/quickjs/binary_releases/quickjs-linux-x86_64-2025-04-26.zip",
-            "qjs.zip"
-        )
-        with zipfile.ZipFile("qjs.zip") as z:
-            z.extractall(".")
-        os.chmod(QJS_PATH, os.stat(QJS_PATH).st_mode | stat.S_IEXEC)
-        print("QuickJS جاهز")
-    except Exception as e:
-        print(f"QuickJS منزلش: {e}")
+CHANNEL_URL = "https://www.youtube.com/@mohoobada/videos"
+BUN_PATH = os.path.abspath("bun-linux-x64-baseline/bun")
+
+if not os.path.exists(BUN_PATH):
+    print("بنزل Bun...")
+    urllib.request.urlretrieve(
+        "https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-linux-x64-baseline.zip",
+        "bun.zip"
+    )
+    with zipfile.ZipFile("bun.zip") as z:
+        z.extractall(".")
+    os.chmod(BUN_PATH, os.stat(BUN_PATH).st_mode | stat.S_IEXEC)
+    print("Bun جاهز")
 
 _ck = os.environ.get("YT_COOKIES", "").replace("\\n", "\n").strip()
 if _ck:
@@ -27,19 +28,14 @@ if _ck:
     with open("cookies.txt", "w", encoding="utf-8") as f:
         f.write("# Netscape HTTP Cookie File\n" + "\n".join(lines) + "\n")
     print(f"الكوكيز جاهزة: {len(lines)} كوكي")
-else:
-    print("تحذير: مفيش YT_COOKIES")
 
-OPTS = {
-    'js_runtimes': {'quickjs': {'path': QJS_PATH}},
-}
+OPTS = {'js_runtimes': {'bun': {'path': BUN_PATH}}}
 if os.path.exists("cookies.txt"):
     OPTS["cookiefile"] = "cookies.txt"
 
 print("بجيب كل فيديوهات القناة...")
 with yt_dlp.YoutubeDL({**OPTS, 'quiet': True, 'extract_flat': True}) as ydl:
-    info = ydl.extract_info(CHANNEL_URL, download=False)
-    videos = info['entries']
+    videos = ydl.extract_info(CHANNEL_URL, download=False)['entries']
     print(f"لقيت {len(videos)} فيديو")
 
 db = []
@@ -47,33 +43,23 @@ for v in videos:
     link = f"https://www.youtube.com/watch?v={v['id']}"
     title = v.get('title', '')
     print(f"بعمل بصمة لـ: {title}")
-
     try:
         for old in glob.glob("temp_audio.*"):
             os.remove(old)
-
         with yt_dlp.YoutubeDL({**OPTS, 'format': 'bestaudio/best', 'outtmpl': 'temp_audio.%(ext)s', 'quiet': True}) as ydl2:
             ydl2.download([link])
-
         files = glob.glob("temp_audio.*")
         if not files:
             raise Exception("الملف منزلش")
-
         y, sr = librosa.load(files[0], sr=22050, duration=30)
         fingerprint = np.mean(librosa.feature.mfcc(y=y, sr=sr), axis=1).tolist()
-
         db.append({"title": title, "youtube_link": link, "fingerprint": fingerprint})
         os.remove(files[0])
-
         with open("fingerprints.json", "w", encoding="utf-8") as f:
             json.dump(db, f, ensure_ascii=False)
         print(f"نجح، وبقى عندنا {len(db)}")
-
     except Exception as e:
         print(f"فشل في {link}: {e}")
         continue
-
-with open("fingerprints.json", "w", encoding="utf-8") as f:
-    json.dump(db, f, ensure_ascii=False)
 
 print(f"خلصت! نجح {len(db)} من {len(videos)}")
