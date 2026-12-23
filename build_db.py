@@ -1,27 +1,21 @@
-import yt_dlp, librosa, numpy as np, json, os, re, glob, urllib.request, zipfile, stat
+import yt_dlp, librosa, numpy as np, json, os, re, glob, urllib.request, tarfile
 
 CHANNEL_URL = "https://www.youtube.com/@mohoobada/videos"
+NODE_DIR = "node-v22.14.0-linux-x64"
+NODE_PATH = os.path.abspath(os.path.join(NODE_DIR, "bin", "node"))
 
-# امسح متغيرات السيرفر اللي بتعمل مشكلة مع Deno
-for k in list(os.environ.keys()):
-    if k.startswith("FADEHOST"):
-        del os.environ[k]
-os.environ["DENO_NO_UPDATE_CHECK"] = "1"
-os.environ["NO_COLOR"] = "1"
-
-if not os.path.exists("deno"):
-    print("بنزل Deno...")
+if not os.path.exists(NODE_PATH):
+    print("بنزل Node...")
     try:
         urllib.request.urlretrieve(
-            "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip",
-            "deno.zip"
+            "https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-x64.tar.xz",
+            "node.tar.xz"
         )
-        with zipfile.ZipFile("deno.zip") as z:
-            z.extractall(".")
-        os.chmod("deno", os.stat("deno").st_mode | stat.S_IEXEC)
-        print("Deno جاهز")
+        with tarfile.open("node.tar.xz") as t:
+            t.extractall(".")
+        print("Node جاهز")
     except Exception as e:
-        print(f"Deno منزلش: {e}")
+        print(f"Node منزلش: {e}")
 
 _ck = os.environ.get("YT_COOKIES", "").replace("\\n", "\n").strip()
 if _ck:
@@ -37,7 +31,7 @@ else:
     print("تحذير: مفيش YT_COOKIES")
 
 OPTS = {
-    'js_runtimes': {'deno': {'path': os.path.abspath("deno")}},
+    'js_runtimes': {'node': {'path': NODE_PATH}},
     'remote_components': ['ejs:github'],
 }
 if os.path.exists("cookies.txt"):
