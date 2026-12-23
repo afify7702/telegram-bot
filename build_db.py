@@ -1,6 +1,21 @@
-import yt_dlp, librosa, numpy as np, json, os, re, glob
+import yt_dlp, librosa, numpy as np, json, os, re, glob, urllib.request, zipfile, stat
 
 CHANNEL_URL = "https://www.youtube.com/@mohoobada/videos"
+QJS_PATH = os.path.abspath("qjs")
+
+if not os.path.exists(QJS_PATH):
+    print("بنزل QuickJS...")
+    try:
+        urllib.request.urlretrieve(
+            "https://bellard.org/quickjs/binary_releases/quickjs-linux-x86_64-2025-04-26.zip",
+            "qjs.zip"
+        )
+        with zipfile.ZipFile("qjs.zip") as z:
+            z.extractall(".")
+        os.chmod(QJS_PATH, os.stat(QJS_PATH).st_mode | stat.S_IEXEC)
+        print("QuickJS جاهز")
+    except Exception as e:
+        print(f"QuickJS منزلش: {e}")
 
 _ck = os.environ.get("YT_COOKIES", "").replace("\\n", "\n").strip()
 if _ck:
@@ -15,7 +30,9 @@ if _ck:
 else:
     print("تحذير: مفيش YT_COOKIES")
 
-OPTS = {}
+OPTS = {
+    'js_runtimes': {'quickjs': {'path': QJS_PATH}},
+}
 if os.path.exists("cookies.txt"):
     OPTS["cookiefile"] = "cookies.txt"
 
