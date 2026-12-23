@@ -2,9 +2,32 @@ import yt_dlp, librosa, numpy as np, json, os
 
 CHANNEL_URL = "https://www.youtube.com/@mohoobada/videos"
 
+# اكتب الكوكيز من متغير البيئة في ملف
+_ck = os.environ.get("YT_COOKIES", "").replace("\\n", "\n").strip()
+if _ck:
+    lines = []
+    for line in _ck.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        # لو الكوكيز اتلزقت كلها في سطر واحد، قسمها كل 7 خانات
+        while len(parts) >= 7:
+            lines.append("\t".join(parts[:7]))
+            parts = parts[7:]
+    with open("cookies.txt", "w", encoding="utf-8") as f:
+        f.write("# Netscape HTTP Cookie File\n" + "\n".join(lines) + "\n")
+    print(f"الكوكيز جاهزة: {len(lines)} كوكي")
+else:
+    print("تحذير: مفيش YT_COOKIES")
+
+OPTS = {}
+if os.path.exists("cookies.txt"):
+    OPTS["cookiefile"] = "cookies.txt"
+
 # 1. هات كل لينكات القناة لوحدها
 print("بجيب كل فيديوهات القناة...")
-with yt_dlp.YoutubeDL({'quiet': True, 'extract_flat': True}) as ydl:
+with yt_dlp.YoutubeDL({**OPTS, 'quiet': True, 'extract_flat': True}) as ydl:
     info = ydl.extract_info(CHANNEL_URL, download=False)
     videos = info['entries']
     print(f"لقيت {len(videos)} فيديو")
@@ -18,7 +41,7 @@ for v in videos:
 
     try:
         # نزل 30 ثانية صوت بس
-        with yt_dlp.YoutubeDL({'format': 'bestaudio', 'outtmpl': 'temp_audio.%(ext)s', 'quiet': True}) as ydl2:
+        with yt_dlp.YoutubeDL({**OPTS, 'format': 'bestaudio', 'outtmpl': 'temp_audio.%(ext)s', 'quiet': True}) as ydl2:
             ydl2.download([link])
 
         # طلع البصمة
@@ -27,6 +50,12 @@ for v in videos:
 
         db.append({"title": title, "youtube_link": link, "fingerprint": fingerprint})
         os.remove("temp_audio.webm")
+
+        # احفظ بعد كل نجاح عشان اللي اتعمل ميضيعش
+        with open("fingerprints.json", "w", encoding="utf-8") as f:
+            json.dump(db, f, ensure_ascii=False)
+        print(f"نجح، وبقى عندنا {len(db)}")
+
     except Exception as e:
         print(f"فشل في {link}: {e}")
         continue
@@ -35,4 +64,4 @@ for v in videos:
 with open("fingerprints.json", "w", encoding="utf-8") as f:
     json.dump(db, f, ensure_ascii=False)
 
-print(f"خلصت! بنيت قاعدة بيانات فيها {len(db)} تلاوة")
+print(f"خلصت! نجح {len(db)} من {len(videos)}")
