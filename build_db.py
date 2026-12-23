@@ -16,9 +16,13 @@ if not os.path.exists("deno"):
     except Exception as e:
         print(f"Deno منزلش: {e}")
 
-# ملف وسيط يدي Deno الصلاحيات اللي محتاجها
 with open("deno_run.sh", "w") as f:
-    f.write('#!/bin/sh\nexec "' + os.path.abspath("deno") + '" --allow-all "$@"\n')
+    f.write('#!/bin/sh\n')
+    f.write('DENO="' + os.path.abspath("deno") + '"\n')
+    f.write('case "$1" in\n')
+    f.write('  run|eval) cmd="$1"; shift; exec "$DENO" "$cmd" --allow-all "$@" ;;\n')
+    f.write('  *) exec "$DENO" "$@" ;;\n')
+    f.write('esac\n')
 os.chmod("deno_run.sh", 0o755)
 
 _ck = os.environ.get("YT_COOKIES", "").replace("\\n", "\n").strip()
