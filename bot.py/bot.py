@@ -77,7 +77,8 @@ def download_telegram_video(url, out_path):
         shutil.copyfileobj(r, f)
     return out_path
 
-def get_fingerprints(audio_path, max_chunks=12):
+def get_fingerprints(audio_path, max_chunks=24, offset=0):
+    skip = int(offset * SR)
     proc = subprocess.Popen(
         [FFMPEG, "-v", "quiet", "-i", audio_path,
          "-ar", str(SR), "-ac", "1", "-f", "s16le", "-"],
@@ -90,6 +91,12 @@ def get_fingerprints(audio_path, max_chunks=12):
         if not raw:
             break
         piece = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+        if skip > 0:
+            drop = min(skip, len(piece))
+            piece = piece[drop:]
+            skip -= drop
+            if len(piece) == 0:
+                continue
         buf = np.concatenate([buf, piece])
         while len(buf) >= CHUNK and len(fingerprints) < max_chunks:
             mfcc = librosa.feature.mfcc(y=buf[:CHUNK], sr=SR)
@@ -98,9 +105,17 @@ def get_fingerprints(audio_path, max_chunks=12):
         if len(piece) < STEP:
             break
     proc.kill()
+    if not fingerprints and len(buf) >= SR * 3:
+        padded = np.zeros(CHUNK, dtype=np.float32)
+        padded[:len(buf)] = buf[:CHUNK]
+        mfcc = librosa.feature.mfcc(y=padded, sr=SR)
+        fingerprints.append(np.mean(mfcc, axis=1))
     if not fingerprints:
         raise Exception("الملف اللي نزل مش صوت حقيقي")
     return fingerprints
+
+def get_fingerprint_sets(audio_path):
+    return [get_fingerprints(audio_path, offset=o) for o in (0, 1.25, 2.5, 3.75)]
 
 def _norm(mat):
     mat = np.array(mat, dtype=np.float32)[:, 1:]
@@ -108,26 +123,42 @@ def _norm(mat):
     n = np.linalg.norm(mat, axis=1, keepdims=True)
     return mat / np.maximum(n, 1e-9)
 
+def _diff_norm(mat):
+    d = np.diff(mat, axis=0)
+    n = np.linalg.norm(d, axis=1, keepdims=True)
+    return d / np.maximum(n, 1e-9)
+
 DB_NORM = []
 for item in DB:
     if item.get("fingerprints"):
         DB_NORM.append((_norm(item["fingerprints"]), item["youtube_link"], item.get("title", "")))
 del DB
 
-def find_match(new_fps):
-    new = _norm(new_fps)
-    results = []
-    for old, link, title in DB_NORM:
-        if len(old) < len(new):
-            continue
-        scores = np.zeros(len(old) - len(new) + 1, dtype=np.float32)
-        for k in range(len(new)):
-            scores += old[k:k + len(scores)] @ new[k]
-        scores /= len(new)
-        results.append((float(scores.max()), link, title))
+def find_match(new_sets):
+    best_per_item = {}
+    for new_fps in new_sets:
+        new = _norm(new_fps)
+        new_d = _diff_norm(new)
+        for idx, (old, link, title) in enumerate(DB_NORM):
+            if len(old) < len(new):
+                continue
+            scores = np.zeros(len(old) - len(new) + 1, dtype=np.float32)
+            for k in range(len(new)):
+                scores += old[k:k + len(scores)] @ new[k]
+            scores /= len(new)
+            if len(new_d) > 0:
+                old_d = _diff_norm(old)
+                dscores = np.zeros(len(scores), dtype=np.float32)
+                for k in range(len(new_d)):
+                    dscores += old_d[k:k + len(scores)] @ new_d[k]
+                dscores /= len(new_d)
+                scores = 0.6 * scores + 0.4 * dscores
+            s = float(scores.max())
+            if idx not in best_per_item or s > best_per_item[idx][0]:
+                best_per_item[idx] = (s, link, title)
+    results = sorted(best_per_item.values(), reverse=True)
     if not results:
         return None, "", 0
-    results.sort(reverse=True)
     best = results[0]
     second = results[1][0] if len(results) > 1 else 0
     print(f"best={best[0]:.4f} second={second:.4f} title={best[2]}", flush=True)
@@ -183,7 +214,7 @@ async def handle_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if not files:
                     raise Exception("الملف منزلش")
                 audio_file = files[0]
-        new_fps = get_fingerprints(audio_file, max_chunks=12)
+        new_fps = get_fingerprint_sets(audio_file)
     except Exception as e:
         await msg.edit_text(f"مقدرتش احمل الريلز او اطلع البصمة: {e}")
         return
