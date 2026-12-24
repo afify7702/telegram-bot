@@ -224,6 +224,24 @@ def find_match(sets):
         for idx, (s, pos) in scores.items():
             if idx not in best or s > best[idx]:
                 best[idx] = s
+    ranked = sorted(
+        best.items(),
+        key=lambda x: x[1], reverse=True)
+    if not ranked:
+        return None, "", 0, 0
+    top_idx, top_score = ranked[0]
+    second_score = 0
+    if len(ranked) > 1:
+        second_score = ranked[1][1]
+    print("full", round(top_score, 4),
+          "second", round(second_score, 4),
+          DB_NORM[top_idx][2], flush=True)
+    if top_score > 0.55:
+        if top_score - second_score >= 0.03:
+            link = DB_NORM[top_idx][1]
+            title = DB_NORM[top_idx][2]
+            return link, title, top_score, second_score
+    print("doubt, voting...", flush=True)
     windows = []
     for fps in sets[::2]:
         if len(fps) <= 6:
@@ -237,10 +255,10 @@ def find_match(sets):
     points = {}
     for win, start in windows:
         scores = score_all(win)
-        ranked = sorted(
+        ranked_win = sorted(
             scores.items(),
             key=lambda x: x[1][0], reverse=True)
-        for rank, item in enumerate(ranked[:10]):
+        for rank, item in enumerate(ranked_win[:10]):
             idx, (s, pos) = item
             add = (10 - rank)
             add *= max(0.0, s - 0.30) ** 2 * 10
@@ -271,8 +289,6 @@ def find_match(sets):
     print("winner", title, "ratio",
           round(ratio, 3), "full",
           round(full, 4), flush=True)
-    if full > 0.55:
-        return link, title, full, full - 0.05
     if ratio >= 1.20:
         score = 0.62 + min(0.30, ratio - 1.20)
         return link, title, score, score - 0.05
