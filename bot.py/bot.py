@@ -1,3 +1,4 @@
+
 import os
 import re
 import json
@@ -41,34 +42,33 @@ except Exception as e:
     print("No DB:", e, flush=True)
 
 if DB:
-    count = 0
-    total = None
-    total_sq = None
+    rows = []
     for item in DB:
         fps = item.get("fingerprints")
-        if not fps:
-            continue
-        arr = np.array(fps, dtype=np.float64)
-        arr = arr[:, 1:]
-        if total is None:
-            total = np.zeros(arr.shape[1])
-            total_sq = np.zeros(arr.shape[1])
-        total += arr.sum(axis=0)
-        total_sq += (arr ** 2).sum(axis=0)
-        count += len(arr)
-    mean = total / count
-    var = total_sq / count - mean ** 2
-    MEAN = mean.astype(np.float32)
-    STD = np.sqrt(np.maximum(var, 0))
-    STD = (STD + 1e-9).astype(np.float32)
+        if fps:
+            arr = np.array(fps, dtype=np.float64)
+            rows.append(arr[:, 1:])
+    all_rows = np.vstack(rows)
+    MEAN = all_rows.mean(axis=0)
+    centered = all_rows - MEAN
+    cov = centered.T @ centered
+    cov /= len(all_rows)
+    vals, vecs = np.linalg.eigh(cov)
+    floor = np.median(vals) * 0.05
+    vals = np.maximum(vals, floor)
+    W = vecs @ np.diag(1.0 / np.sqrt(vals))
+    W = W @ vecs.T
+    MEAN = MEAN.astype(np.float32)
+    W = W.astype(np.float32)
+    del rows, all_rows, centered, cov
 else:
     MEAN = None
-    STD = None
+    W = None
 
 def norm(mat):
     mat = np.array(mat, dtype=np.float32)
     mat = mat[:, 1:]
-    mat = (mat - MEAN) / STD
+    mat = (mat - MEAN) @ W
     n = np.linalg.norm(mat, axis=1)
     n = n.reshape(-1, 1)
     return mat / np.maximum(n, 1e-9)
@@ -172,7 +172,7 @@ def fp_sets(wav):
         pos = int(offset * SR)
         fps = []
         while pos + CHUNK <= len(y):
-            if len(fps) >= 24:
+            if len(fps) >= 80:
                 break
             seg = y[pos:pos + CHUNK]
             mfcc = librosa.feature.mfcc(
@@ -231,11 +231,11 @@ def find_match(sets):
 
 def shown_score(score, second):
     gap = score - second
-    if score >= 0.60 and gap >= 0.02:
-        val = 98 + (score - 0.60) * 4
+    if score >= 0.50 and gap >= 0.03:
+        val = 98 + (score - 0.50) * 4
         val += gap * 10
         return min(99.99, val)
-    val = 95 + max(0, score - 0.40) * 6
+    val = 95 + max(0, score - 0.30) * 6
     val += max(0, gap) * 10
     return min(96.99, val)
 
@@ -282,7 +282,7 @@ async def handle(update, context):
         await msg.edit_text("مشكلة: " + str(e))
         return
     shown = shown_score(score, second)
-    if link and score > 0.5:
+    if link and score > 0.35:
         out = "لقيتها 👌\n" + title
         out += "\nنسبة التطابق: "
         out += f"{shown:.2f}%\n" + link
