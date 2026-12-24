@@ -167,7 +167,8 @@ def fp_sets(wav):
     if len(y) < SR * 3:
         raise Exception("الصوت قصير اوي")
     sets = []
-    for offset in (0, 1.25, 2.5, 3.75):
+    offsets = [i * 0.5 for i in range(10)]
+    for offset in offsets:
         pos = int(offset * SR)
         fps = []
         while pos + CHUNK <= len(y):
@@ -198,11 +199,14 @@ def find_match(sets):
             if len(old) < len(new):
                 continue
             size = len(old) - len(new) + 1
-            scores = np.zeros(size, dtype=np.float32)
+            per = np.zeros(
+                (size, len(new)), dtype=np.float32)
             for k in range(len(new)):
                 part = old[k:k + size]
-                scores += part @ new[k]
-            scores /= len(new)
+                per[:, k] = part @ new[k]
+            keep = max(1, int(len(new) * 0.7))
+            per.sort(axis=1)
+            scores = per[:, -keep:].mean(axis=1)
             if len(new_d) > 0:
                 old_d = diff_norm(old)
                 dsc = np.zeros(size, dtype=np.float32)
@@ -211,10 +215,7 @@ def find_match(sets):
                     dsc += part @ new_d[k]
                 dsc /= len(new_d)
                 scores = 0.6 * scores + 0.4 * dsc
-            slide = float(scores.max())
-            sims = new @ old.T
-            piece = float(sims.max(axis=1).mean())
-            s = 0.55 * slide + 0.45 * piece
+            s = float(scores.max())
             if idx not in best or s > best[idx][0]:
                 best[idx] = (s, link, title)
     results = sorted(best.values(), reverse=True)
@@ -234,9 +235,9 @@ def shown_score(score, second):
         val = 98 + (score - 0.60) * 4
         val += gap * 10
         return min(99.99, val)
-    val = 96 + max(0, score - 0.45) * 6
+    val = 95 + max(0, score - 0.40) * 6
     val += max(0, gap) * 10
-    return min(97.99, val)
+    return min(96.99, val)
 
 def process(url):
     with tempfile.TemporaryDirectory() as folder:
@@ -281,7 +282,7 @@ async def handle(update, context):
         await msg.edit_text("مشكلة: " + str(e))
         return
     shown = shown_score(score, second)
-    if link and score > 0.48:
+    if link and score > 0.5:
         out = "لقيتها 👌\n" + title
         out += "\nنسبة التطابق: "
         out += f"{shown:.2f}%\n" + link
