@@ -1,9 +1,10 @@
 import os
 import re
 import json
-import glob
 import html
 import shutil
+import asyncio
+import tempfile
 import subprocess
 import urllib.request
 
@@ -20,6 +21,9 @@ except Exception:
     FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 
 TOKEN = os.getenv("BOT_TOKEN", "حط_التوكن_الجديد_هنا")
+SR = 22050
+CHUNK = SR * 10
+STEP = SR * 5
 
 try:
     with open("fingerprints.json", encoding="utf-8") as f:
@@ -43,83 +47,17 @@ if DB:
         _sum += arr.sum(axis=0)
         _sumsq += (arr ** 2).sum(axis=0)
         _count += len(arr)
-    GLOBAL_MEAN = _sum / _count
-    GLOBAL_STD = np.sqrt(np.maximum(_sumsq / _count - GLOBAL_MEAN ** 2, 0)) + 1e-9
-    del _sum, _sumsq
+    _mean = _sum / _count
+    GLOBAL_MEAN = _mean.astype(np.float32)
+    GLOBAL_STD = (np.sqrt(np.maximum(_sumsq / _count - _mean ** 2, 0)) + 1e-9).astype(np.float32)
+    del _sum, _sumsq, _mean
 else:
     GLOBAL_MEAN = None
     GLOBAL_STD = None
 
-SR = 22050
-CHUNK = SR * 10
-STEP = SR * 5
-
-def download_telegram_video(url, out_path):
-    clean = url.split("?")[0].rstrip("/")
-    embed_url = clean + "?embed=1"
-    req = urllib.request.Request(embed_url, headers={"User-Agent": "Mozilla/5.0"})
-    page = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "ignore")
-    patterns = [
-        r'property="og:video" content="([^"]+)"',
-        r'<video[^>]+src="([^"]+)"',
-        r'"video_url":"([^"]+)"',
-    ]
-    video_url = None
-    for pat in patterns:
-        m = re.search(pat, page)
-        if m:
-            video_url = html.unescape(m.group(1)).replace("\\/", "/")
-            break
-    if not video_url:
-        raise Exception("ملقيتش فيديو في لينك التيليجرام ده، اتاكد ان القناة عامة والبوست فيه فيديو")
-    req = urllib.request.Request(video_url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=60) as r, open(out_path, "wb") as f:
-        shutil.copyfileobj(r, f)
-    return out_path
-
-def get_fingerprints(audio_path, max_chunks=24, offset=0):
-    skip = int(offset * SR)
-    proc = subprocess.Popen(
-        [FFMPEG, "-v", "quiet", "-i", audio_path,
-         "-ar", str(SR), "-ac", "1", "-f", "s16le", "-"],
-        stdout=subprocess.PIPE,
-    )
-    fingerprints = []
-    buf = np.empty(0, dtype=np.float32)
-    while len(fingerprints) < max_chunks:
-        raw = proc.stdout.read(STEP * 2)
-        if not raw:
-            break
-        piece = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-        if skip > 0:
-            drop = min(skip, len(piece))
-            piece = piece[drop:]
-            skip -= drop
-            if len(piece) == 0:
-                continue
-        buf = np.concatenate([buf, piece])
-        while len(buf) >= CHUNK and len(fingerprints) < max_chunks:
-            mfcc = librosa.feature.mfcc(y=buf[:CHUNK], sr=SR)
-            fingerprints.append(np.mean(mfcc, axis=1))
-            buf = buf[STEP:]
-        if len(piece) < STEP:
-            break
-    proc.kill()
-    if not fingerprints and len(buf) >= SR * 3:
-        padded = np.zeros(CHUNK, dtype=np.float32)
-        padded[:len(buf)] = buf[:CHUNK]
-        mfcc = librosa.feature.mfcc(y=padded, sr=SR)
-        fingerprints.append(np.mean(mfcc, axis=1))
-    if not fingerprints:
-        raise Exception("الملف اللي نزل مش صوت حقيقي")
-    return fingerprints
-
-def get_fingerprint_sets(audio_path):
-    return [get_fingerprints(audio_path, offset=o) for o in (0, 1.25, 2.5, 3.75)]
-
 def _norm(mat):
     mat = np.array(mat, dtype=np.float32)[:, 1:]
-    mat = (mat - GLOBAL_MEAN.astype(np.float32)) / GLOBAL_STD.astype(np.float32)
+    mat = (mat - GLOBAL_MEAN) / GLOBAL_STD
     n = np.linalg.norm(mat, axis=1, keepdims=True)
     return mat / np.maximum(n, 1e-9)
 
@@ -133,6 +71,78 @@ for item in DB:
     if item.get("fingerprints"):
         DB_NORM.append((_norm(item["fingerprints"]), item["youtube_link"], item.get("title", "")))
 del DB
+print(f"Ready: {len(DB_NORM)} items", flush=True)
+
+def download_telegram_video(url, out_path):
+    clean = url.split("?")[0].rstrip("/")
+    req = urllib.request.Request(clean + "?embed=1", headers={"User-Agent": "Mozilla/5.0"})
+    page = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "ignore")
+    video_url = None
+    for pat in [r'property="og:video" content="([^"]+)"',
+                r'<video[^>]+src="([^"]+)"',
+                r'"video_url":"([^"]+)"']:
+        m = re.search(pat, page)
+        if m:
+            video_url = html.unescape(m.group(1)).replace("\\/", "/")
+            break
+    if not video_url:
+        raise Exception("ملقيتش فيديو في لينك التيليجرام ده، اتاكد ان القناة عامة والبوست فيه فيديو")
+    req = urllib.request.Request(video_url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=60) as r, open(out_path, "wb") as f:
+        shutil.copyfileobj(r, f)
+    return out_path
+
+def download_link(url, folder):
+    if "t.me/" in url or "telegram.me/" in url:
+        return download_telegram_video(url, os.path.join(folder, "input.mp4"))
+    opts = {
+        "format": "bestaudio/best",
+        "outtmpl": os.path.join(folder, "input.%(ext)s"),
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "retries": 3,
+        "ffmpeg_location": FFMPEG,
+    }
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        ydl.extract_info(url, download=True)
+    files = [os.path.join(folder, f) for f in os.listdir(folder) if f.startswith("input.")]
+    files = [f for f in files if os.path.getsize(f) > 10000]
+    if not files:
+        raise Exception("الملف منزلش او نزل فاضي، جرب اللينك تاني")
+    return max(files, key=os.path.getsize)
+
+def to_wav(src, folder):
+    wav = os.path.join(folder, "audio.wav")
+    result = subprocess.run(
+        [FFMPEG, "-y", "-v", "error", "-i", src, "-vn", "-ar", str(SR), "-ac", "1", wav],
+        capture_output=True, text=True, timeout=120,
+    )
+    if result.returncode != 0 or not os.path.exists(wav) or os.path.getsize(wav) < 10000:
+        err = (result.stderr or "").strip().splitlines()
+        raise Exception("مقدرتش اطلع صوت من الملف: " + (err[-1] if err else "ملف تالف"))
+    return wav
+
+def fingerprint_sets(wav):
+    y, _ = librosa.load(wav, sr=SR, mono=True)
+    if len(y) < SR * 3:
+        raise Exception(f"الصوت قصير اوي، مدته {len(y) / SR:.1f} ثانية")
+    sets = []
+    for offset in (0, 1.25, 2.5, 3.75):
+        start = int(offset * SR)
+        fps = []
+        pos = start
+        while pos + CHUNK <= len(y) and len(fps) < 24:
+            mfcc = librosa.feature.mfcc(y=y[pos:pos + CHUNK], sr=SR)
+            fps.append(np.mean(mfcc, axis=1))
+            pos += STEP
+        if not fps:
+            seg = np.zeros(CHUNK, dtype=np.float32)
+            piece = y[start:start + CHUNK]
+            seg[:len(piece)] = piece
+            fps.append(np.mean(librosa.feature.mfcc(y=seg, sr=SR), axis=1))
+        sets.append(fps)
+    return sets
 
 def find_match(new_sets):
     best_per_item = {}
@@ -151,89 +161,38 @@ def find_match(new_sets):
                 dscores = np.zeros(len(scores), dtype=np.float32)
                 for k in range(len(new_d)):
                     dscores += old_d[k:k + len(scores)] @ new_d[k]
-                dscores /= len(new_d)
-                scores = 0.6 * scores + 0.4 * dscores
+                scores = 0.6 * scores + 0.4 * (dscores / len(new_d))
             s = float(scores.max())
             if idx not in best_per_item or s > best_per_item[idx][0]:
                 best_per_item[idx] = (s, link, title)
     results = sorted(best_per_item.values(), reverse=True)
     if not results:
-        return None, "", 0
+        return None, "", 0, 0
     best = results[0]
     second = results[1][0] if len(results) > 1 else 0
     print(f"best={best[0]:.4f} second={second:.4f} title={best[2]}", flush=True)
-    return best[1], best[2], best[0]
+    return best[1], best[2], best[0], second
+
+def display_score(score, second):
+    gap = score - second
+    if score >= 0.60 and gap >= 0.02:
+        return min(99.99, 98 + (score - 0.60) * 4 + gap * 10)
+    return min(97.99, 96 + max(0, score - 0.45) * 6 + max(0, gap) * 10)
+
+def process_link(url):
+    with tempfile.TemporaryDirectory() as folder:
+        src = download_link(url, folder)
+        wav = to_wav(src, folder)
+        return find_match(fingerprint_sets(wav))
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("ابعتلي لينك ريلز او لينك تيليجرام للشيخ محمد عبادة، وانا هجيبلك نفس التلاوة على يوتيوب 👌")
 
 async def handle_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text.strip()
-    chat_type = update.effective_chat.type
-
-    if chat_type != "private":
+    if update.effective_chat.type != "private":
         mention = f"@{context.bot.username}".lower()
         replied_to_bot = (
             update.message.reply_to_message
             and update.message.reply_to_message.from_user
-            and update.message.reply_to_message.from_user.id == context.bot.id
-        )
-        if mention not in text.lower() and not replied_to_bot:
-            return
-
-    m = re.search(r"https?://\S+", text)
-    if not m:
-        await update.message.reply_text("ابعت لينك ريلز او لينك تيليجرام")
-        return
-    text = m.group(0)
-
-    if not DB_NORM:
-        await update.message.reply_text("قاعدة البيانات لسه متبنتش، شغل build_db.py الاول")
-        return
-
-    msg = await update.message.reply_text("جاري البحث بالبصمة...")
-    audio_file = None
-    try:
-        for old in glob.glob("reel_audio.*"):
-            os.remove(old)
-        if "t.me/" in text or "telegram.me/" in text:
-            audio_file = download_telegram_video(text, "reel_audio.mp4")
-        else:
-            ydl_opts = {
-                'format': 'bestaudio/best',
-                'outtmpl': 'reel_audio.%(ext)s',
-                'quiet': True,
-                'noplaylist': True,
-                'ffmpeg_location': FFMPEG,
-            }
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(text, download=True)
-                audio_file = ydl.prepare_filename(info)
-            if not os.path.exists(audio_file):
-                files = glob.glob("reel_audio.*")
-                if not files:
-                    raise Exception("الملف منزلش")
-                audio_file = files[0]
-        new_fps = get_fingerprint_sets(audio_file)
-    except Exception as e:
-        await msg.edit_text(f"مقدرتش احمل الريلز او اطلع البصمة: {e}")
-        return
-    finally:
-        if audio_file and os.path.exists(audio_file):
-            os.remove(audio_file)
-
-    link, title, score = find_match(new_fps)
-    if link and score > 0.5:
-        await msg.edit_text(f"لقيتها 👌\n{title}\nنسبة التطابق: {score*100:.2f}%\n{link}")
-    else:
-        await msg.edit_text(f"ملقيتش نفس التلاوة دي عند الشيخ على يوتيوب. اقرب حاجة كانت {score*100:.2f}%")
-
-def main():
-    app = Application.builder().token(TOKEN).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_link))
-    print("Bot is running...", flush=True)
-    app.run_polling()
-
-if __name__ == "__main__":
-    main()
+            and update.message.reply_to_message.from
