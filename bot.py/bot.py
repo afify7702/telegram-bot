@@ -2,6 +2,7 @@ import os
 import re
 import json
 import html
+import math
 import shutil
 import asyncio
 import tempfile
@@ -214,7 +215,9 @@ def score_all(fps):
             dsc /= len(new_d)
             scores = 0.6 * scores + 0.4 * dsc
         pos = int(np.argmax(scores))
-        out[idx] = (float(scores[pos]), pos)
+        s = float(scores[pos])
+        s -= 0.03 * math.log10(max(size, 1))
+        out[idx] = (s, pos)
     return out
 
 def find_match(sets):
