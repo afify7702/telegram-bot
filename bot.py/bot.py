@@ -166,65 +166,97 @@ def fp_sets(wav):
     if len(y) < SR * 3:
         raise Exception("الصوت قصير اوي")
     sets = []
-    rates = [0.90, 0.95, 1.0, 1.05, 1.10]
-    for rate in rates:
-        if rate == 1.0:
-            yr = y
-        else:
-            target = int(SR * rate)
-            yr = librosa.resample(
-                y, orig_sr=SR, target_sr=target)
-        offsets = [0, 1, 2, 3, 4]
-        for offset in offsets:
-            pos = int(offset * SR)
-            fps = []
-            while pos + CHUNK <= len(yr):
-                if len(fps) >= 80:
-                    break
-                seg = yr[pos:pos + CHUNK]
-                mfcc = librosa.feature.mfcc(
-                    y=seg, sr=SR)
-                fps.append(np.mean(mfcc, axis=1))
-                pos += STEP
-            if fps:
-                sets.append(fps)
-    if not sets:
-        seg = np.zeros(CHUNK, dtype=np.float32)
-        seg[:len(y)] = y[:CHUNK]
-        mfcc = librosa.feature.mfcc(y=seg, sr=SR)
-        sets.append([np.mean(mfcc, axis=1)])
+    offsets = [i * 0.5 for i in range(10)]
+    for offset in offsets:
+        pos = int(offset * SR)
+        fps = []
+        while pos + CHUNK <= len(y):
+            if len(fps) >= 80:
+                break
+            seg = y[pos:pos + CHUNK]
+            mfcc = librosa.feature.mfcc(
+                y=seg, sr=SR)
+            fps.append(np.mean(mfcc, axis=1))
+            pos += STEP
+        if not fps:
+            seg = np.zeros(CHUNK, dtype=np.float32)
+            piece = y[pos:pos + CHUNK]
+            seg[:len(piece)] = piece
+            mfcc = librosa.feature.mfcc(
+                y=seg, sr=SR)
+            fps.append(np.mean(mfcc, axis=1))
+        sets.append(fps)
     return sets
+
+def score_all(fps):
+    new = norm(fps)
+    new_d = diff_norm(new)
+    out = {}
+    for idx, entry in enumerate(DB_NORM):
+        old, link, title = entry
+        if len(old) < len(new):
+            continue
+        size = len(old) - len(new) + 1
+        per = np.zeros(
+            (size, len(new)), dtype=np.float32)
+        for k in range(len(new)):
+            part = old[k:k + size]
+            per[:, k] = part @ new[k]
+        keep = max(1, int(len(new) * 0.7))
+        per.sort(axis=1)
+        scores = per[:, -keep:].mean(axis=1)
+        if len(new_d) > 0:
+            old_d = diff_norm(old)
+            dsc = np.zeros(size, dtype=np.float32)
+            for k in range(len(new_d)):
+                part = old_d[k:k + size]
+                dsc += part @ new_d[k]
+            dsc /= len(new_d)
+            scores = 0.6 * scores + 0.4 * dsc
+        out[idx] = float(scores.max())
+    return out
 
 def find_match(sets):
     best = {}
     for fps in sets:
-        new = norm(fps)
-        new_d = diff_norm(new)
-        for idx, entry in enumerate(DB_NORM):
-            old, link, title = entry
-            if len(old) < len(new):
-                continue
-            size = len(old) - len(new) + 1
-            per = np.zeros(
-                (size, len(new)), dtype=np.float32)
-            for k in range(len(new)):
-                part = old[k:k + size]
-                per[:, k] = part @ new[k]
-            keep = max(1, int(len(new) * 0.6))
-            per.sort(axis=1)
-            scores = per[:, -keep:].mean(axis=1)
-            if len(new_d) > 0:
-                old_d = diff_norm(old)
-                dsc = np.zeros(size, dtype=np.float32)
-                for k in range(len(new_d)):
-                    part = old_d[k:k + size]
-                    dsc += part @ new_d[k]
-                dsc /= len(new_d)
-                scores = 0.7 * scores + 0.3 * dsc
-            s = float(scores.max())
-            if idx not in best or s > best[idx][0]:
-                best[idx] = (s, link, title)
-    results = sorted(best.values(), reverse=True)
+        scores = score_all(fps)
+        for idx, s in scores.items():
+            if idx not in best or s > best[idx]:
+                best[idx] = s
+    windows = []
+    for fps in sets[::2]:
+        if len(fps) <= 8:
+            windows.append(fps)
+        else:
+            starts = list(range(0, len(fps) - 7, 4))
+            if starts[-1] != len(fps) - 8:
+                starts.append(len(fps) - 8)
+            for st in starts:
+                windows.append(fps[st:st + 8])
+    points = {}
+    for win in windows:
+        scores = score_all(win)
+        ranked = sorted(
+            scores.items(),
+            key=lambda x: x[1], reverse=True)
+        for rank, (idx, s) in enumerate(ranked[:10]):
+            add = (10 - rank) * max(0.0, s)
+            points[idx] = points.get(idx, 0) + add
+    vote = sorted(
+        points.items(),
+        key=lambda x: x[1], reverse=True)
+    for idx, p in vote[:5]:
+        print("VOTE", round(p, 2),
+              DB_NORM[idx][2], flush=True)
+    for i, (idx, p) in enumerate(vote):
+        if "A7Bz_AYhJhw" in DB_NORM[idx][1]:
+            print("TARGET", i + 1,
+                  round(p, 2), flush=True)
+    results = []
+    for idx, s in best.items():
+        results.append(
+            (s, DB_NORM[idx][1], DB_NORM[idx][2]))
+    results.sort(reverse=True)
     if not results:
         return None, "", 0, 0
     top = results[0]
@@ -236,10 +268,6 @@ def find_match(sets):
     for r in results[:5]:
         print("cand", round(r[0], 4), r[2],
               flush=True)
-    for i, r in enumerate(results):
-        if "A7Bz_AYhJhw" in r[1]:
-            print("TARGET", i + 1,
-                  round(r[0], 4), flush=True)
     return top[1], top[2], top[0], second
 
 def shown_score(score, second):
