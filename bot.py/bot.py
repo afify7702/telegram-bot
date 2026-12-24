@@ -233,8 +233,8 @@ def find_match(sets):
 
 def shown_score(score, second):
     gap = score - second
-    if score >= 0.50 and gap >= 0.03:
-        val = 98 + (score - 0.50) * 4
+    if score >= 0.55 and gap >= 0.03:
+        val = 98 + (score - 0.55) * 4
         val += gap * 10
         return min(99.99, val)
     val = 95 + max(0, score - 0.30) * 6
@@ -284,7 +284,7 @@ async def handle(update, context):
         await msg.edit_text("مشكلة: " + str(e))
         return
     shown = shown_score(score, second)
-    if link and score > 0.35:
+    if link and score > 0.55:
         out = "لقيتها 👌\n" + title
         out += "\nنسبة التطابق: "
         out += f"{shown:.2f}%\n" + link
