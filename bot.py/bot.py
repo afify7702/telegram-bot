@@ -258,27 +258,25 @@ def find_match(sets):
     for idx, p in vote[:5]:
         print("VOTE", round(p, 2),
               DB_NORM[idx][2], flush=True)
-    for i, (idx, p) in enumerate(vote):
-        if "A7Bz_AYhJhw" in DB_NORM[idx][1]:
-            print("TARGET", i + 1,
-                  round(p, 2), flush=True)
-    results = []
-    for idx, s in best.items():
-        results.append(
-            (s, DB_NORM[idx][1], DB_NORM[idx][2]))
-    results.sort(reverse=True)
-    if not results:
+    if not vote:
         return None, "", 0, 0
-    top = results[0]
-    second = 0
-    if len(results) > 1:
-        second = results[1][0]
-    print("best", top[0], "second", second,
-          top[2], flush=True)
-    for r in results[:5]:
-        print("cand", round(r[0], 4), r[2],
-              flush=True)
-    return top[1], top[2], top[0], second
+    win_idx, win_points = vote[0]
+    second_points = 0
+    if len(vote) > 1:
+        second_points = vote[1][1]
+    ratio = win_points / max(second_points, 0.01)
+    link = DB_NORM[win_idx][1]
+    title = DB_NORM[win_idx][2]
+    full = best.get(win_idx, 0)
+    print("winner", title, "ratio",
+          round(ratio, 3), "full",
+          round(full, 4), flush=True)
+    if full > 0.55:
+        return link, title, full, full - 0.05
+    if ratio >= 1.20:
+        score = 0.62 + min(0.30, ratio - 1.20)
+        return link, title, score, score - 0.05
+    return link, title, full, full
 
 def shown_score(score, second):
     gap = score - second
