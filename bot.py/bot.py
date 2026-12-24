@@ -90,9 +90,6 @@ for item in DB:
         DB_NORM.append(entry)
 del DB
 print("Ready:", len(DB_NORM), flush=True)
-for e in DB_NORM:
-    if "A7Bz_AYhJhw" in e[1]:
-        print("FOUND_IN_DB", e[2], flush=True)
 
 def tg_download(url, out):
     clean = url.split("?")[0].rstrip("/")
@@ -169,26 +166,33 @@ def fp_sets(wav):
     if len(y) < SR * 3:
         raise Exception("الصوت قصير اوي")
     sets = []
-    offsets = [i * 0.5 for i in range(10)]
-    for offset in offsets:
-        pos = int(offset * SR)
-        fps = []
-        while pos + CHUNK <= len(y):
-            if len(fps) >= 80:
-                break
-            seg = y[pos:pos + CHUNK]
-            mfcc = librosa.feature.mfcc(
-                y=seg, sr=SR)
-            fps.append(np.mean(mfcc, axis=1))
-            pos += STEP
-        if not fps:
-            seg = np.zeros(CHUNK, dtype=np.float32)
-            piece = y[pos:pos + CHUNK]
-            seg[:len(piece)] = piece
-            mfcc = librosa.feature.mfcc(
-                y=seg, sr=SR)
-            fps.append(np.mean(mfcc, axis=1))
-        sets.append(fps)
+    rates = [0.90, 0.95, 1.0, 1.05, 1.10]
+    for rate in rates:
+        if rate == 1.0:
+            yr = y
+        else:
+            target = int(SR * rate)
+            yr = librosa.resample(
+                y, orig_sr=SR, target_sr=target)
+        offsets = [0, 1, 2, 3, 4]
+        for offset in offsets:
+            pos = int(offset * SR)
+            fps = []
+            while pos + CHUNK <= len(yr):
+                if len(fps) >= 80:
+                    break
+                seg = yr[pos:pos + CHUNK]
+                mfcc = librosa.feature.mfcc(
+                    y=seg, sr=SR)
+                fps.append(np.mean(mfcc, axis=1))
+                pos += STEP
+            if fps:
+                sets.append(fps)
+    if not sets:
+        seg = np.zeros(CHUNK, dtype=np.float32)
+        seg[:len(y)] = y[:CHUNK]
+        mfcc = librosa.feature.mfcc(y=seg, sr=SR)
+        sets.append([np.mean(mfcc, axis=1)])
     return sets
 
 def find_match(sets):
@@ -206,7 +210,7 @@ def find_match(sets):
             for k in range(len(new)):
                 part = old[k:k + size]
                 per[:, k] = part @ new[k]
-            keep = max(1, int(len(new) * 0.7))
+            keep = max(1, int(len(new) * 0.6))
             per.sort(axis=1)
             scores = per[:, -keep:].mean(axis=1)
             if len(new_d) > 0:
@@ -216,7 +220,7 @@ def find_match(sets):
                     part = old_d[k:k + size]
                     dsc += part @ new_d[k]
                 dsc /= len(new_d)
-                scores = 0.6 * scores + 0.4 * dsc
+                scores = 0.7 * scores + 0.3 * dsc
             s = float(scores.max())
             if idx not in best or s > best[idx][0]:
                 best[idx] = (s, link, title)
