@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import glob
 import shutil
@@ -71,4 +72,136 @@ def _norm(mat):
     mat = np.array(mat, dtype=np.float64)[:, 1:]
     mat = (mat - GLOBAL_MEAN) / GLOBAL_STD
     n = np.linalg.norm(mat, axis=1, keepdims=True)
-    return mat / np
+    return mat / np.maximum(n, 1e-9)
+
+DB_NORM = []
+for item in DB:
+    if item.get("fingerprints"):
+        DB_NORM.append((_norm(item["fingerprints"]), item["youtube_link"], item.get("title", "")))
+
+def find_match(new_fps):
+    new = _norm(new_fps)
+    results = []
+    for old, link, title in DB_NORM:
+        if len(old) < len(new):
+            continue
+        scores = np.zeros(len(old) - len(new) + 1)
+        for k in range(len(new)):
+            scores += old[k:k + len(scores)] @ new[k]
+        scores /= len(new)
+        results.append((float(scores.max()), link, title))
+    if not results:
+        return None, "", 0
+    results.sort(reverse=True)
+    best = results[0]
+    second = results[1][0] if len(results) > 1 else 0
+    print(f"best={best[0]:.4f} second={second:.4f} title={best[2]}", flush=True)
+    return best[1], best[2], best[0]
+
+async def reply_result(msg, new_fps):
+    link, title, score = find_match(new_fps)
+    if link and score > 0.5:
+        await msg.edit_text(f"لقيتها 👌\n{title}\nنسبة التطابق: {score*100:.2f}%\n{link}")
+    else:
+        await msg.edit_text(f"ملقيتش نفس التلاوة دي عند الشيخ على يوتيوب. اقرب حاجة كانت {score*100:.2f}%")
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("ابعتلي لينك ريلز او فيديو للشيخ محمد عبادة، وانا هجيبلك نفس التلاوة على يوتيوب 👌")
+
+async def handle_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text.strip()
+
+    if update.effective_chat.type != "private":
+        mention = f"@{context.bot.username}".lower()
+        replied_to_bot = (
+            update.message.reply_to_message
+            and update.message.reply_to_message.from_user
+            and update.message.reply_to_message.from_user.id == context.bot.id
+        )
+        if mention not in text.lower() and not replied_to_bot:
+            return
+
+    m = re.search(r"https?://\S+", text)
+    if not m:
+        await update.message.reply_text("ابعت لينك ريلز او الفيديو نفسه")
+        return
+    text = m.group(0)
+
+    if "t.me/" in text or "telegram.me/" in text:
+        await update.message.reply_text("ده لينك تيليجرام، ابعت الفيديو نفسه او لينك الريلز من انستجرام")
+        return
+    if not DB:
+        await update.message.reply_text("قاعدة البيانات لسه متبنتش، شغل build_db.py الاول")
+        return
+
+    msg = await update.message.reply_text("جاري البحث بالبصمة...")
+    audio_file = None
+    try:
+        for old in glob.glob("reel_audio.*"):
+            os.remove(old)
+        ydl_opts = {
+            'format': 'bestaudio/best',
+            'outtmpl': 'reel_audio.%(ext)s',
+            'quiet': True,
+            'noplaylist': True,
+            'ffmpeg_location': FFMPEG,
+        }
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(text, download=True)
+            audio_file = ydl.prepare_filename(info)
+        if not os.path.exists(audio_file):
+            files = glob.glob("reel_audio.*")
+            if not files:
+                raise Exception("الملف منزلش")
+            audio_file = files[0]
+        new_fps = get_fingerprints(audio_file, max_chunks=12)
+    except Exception as e:
+        await msg.edit_text(f"مقدرتش احمل الريلز او اطلع البصمة: {e}")
+        return
+    finally:
+        if audio_file and os.path.exists(audio_file):
+            os.remove(audio_file)
+
+    await reply_result(msg, new_fps)
+
+async def handle_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg_obj = update.message
+    caption = (msg_obj.caption or "").strip()
+
+    if update.effective_chat.type != "private":
+        mention = f"@{context.bot.username}".lower()
+        if mention not in caption.lower():
+            return
+
+    media = msg_obj.video or msg_obj.audio or msg_obj.voice or msg_obj.document
+    if not media:
+        return
+    if not DB:
+        await msg_obj.reply_text("قاعدة البيانات لسه متبنتش، شغل build_db.py الاول")
+        return
+
+    msg = await msg_obj.reply_text("جاري البحث بالبصمة...")
+    audio_file = "reel_audio.mp4"
+    try:
+        tg_file = await context.bot.get_file(media.file_id)
+        await tg_file.download_to_drive(audio_file)
+        new_fps = get_fingerprints(audio_file, max_chunks=12)
+    except Exception as e:
+        await msg.edit_text(f"مقدرتش اطلع البصمة من الفيديو: {e}")
+        return
+    finally:
+        if os.path.exists(audio_file):
+            os.remove(audio_file)
+
+    await reply_result(msg, new_fps)
+
+def main():
+    app = Application.builder().token(TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_link))
+    app.add_handler(MessageHandler(filters.VIDEO | filters.AUDIO | filters.VOICE | filters.Document.ALL, handle_media))
+    print("Bot is running...", flush=True)
+    app.run_polling()
+
+if __name__ == "__main__":
+    main()
