@@ -213,38 +213,47 @@ def score_all(fps):
                 dsc += part @ new_d[k]
             dsc /= len(new_d)
             scores = 0.6 * scores + 0.4 * dsc
-        out[idx] = float(scores.max())
+        pos = int(np.argmax(scores))
+        out[idx] = (float(scores[pos]), pos)
     return out
 
 def find_match(sets):
     best = {}
     for fps in sets:
         scores = score_all(fps)
-        for idx, s in scores.items():
+        for idx, (s, pos) in scores.items():
             if idx not in best or s > best[idx]:
                 best[idx] = s
     windows = []
     for fps in sets[::2]:
         if len(fps) <= 6:
-            windows.append(fps)
+            windows.append((fps, 0))
         else:
             starts = list(range(0, len(fps) - 5, 3))
             if starts[-1] != len(fps) - 6:
                 starts.append(len(fps) - 6)
             for st in starts:
-                windows.append(fps[st:st + 6])
+                windows.append((fps[st:st + 6], st))
     points = {}
-    for win in windows:
+    for win, start in windows:
         scores = score_all(win)
         ranked = sorted(
             scores.items(),
-            key=lambda x: x[1], reverse=True)
-        for rank, (idx, s) in enumerate(ranked[:10]):
+            key=lambda x: x[1][0], reverse=True)
+        for rank, item in enumerate(ranked[:10]):
+            idx, (s, pos) = item
             add = (10 - rank)
             add *= max(0.0, s - 0.30) ** 2 * 10
-            points[idx] = points.get(idx, 0) + add
+            key = (idx, pos - start)
+            points[key] = points.get(key, 0) + add
+    per_video = {}
+    for (idx, off), p in points.items():
+        if idx not in per_video:
+            per_video[idx] = p
+        elif p > per_video[idx]:
+            per_video[idx] = p
     vote = sorted(
-        points.items(),
+        per_video.items(),
         key=lambda x: x[1], reverse=True)
     for idx, p in vote[:5]:
         print("VOTE", round(p, 2),
