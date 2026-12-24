@@ -71,14 +71,8 @@ def get_fingerprints(audio_path, max_chunks=12, offset=0):
         if len(piece) < STEP:
             break
     proc.kill()
-    if not fingerprints and len(buf) >= SR * 3:
-        padded = np.zeros(CHUNK, dtype=np.float32)
-        padded[:len(buf)] = buf[:CHUNK]
-        mfcc = librosa.feature.mfcc(y=padded, sr=SR)
-        fingerprints.append(np.mean(mfcc, axis=1))
     if not fingerprints:
-        size = os.path.getsize(audio_path) if os.path.exists(audio_path) else 0
-        raise Exception(f"الملف اللي نزل مش صوت حقيقي، حجمه {size} بايت")
+        raise Exception("الملف اللي نزل مش صوت حقيقي")
     return fingerprints
 
 def get_fingerprint_sets(audio_path):
@@ -136,11 +130,10 @@ def find_match(new_sets):
 
 async def reply_result(msg, new_fps):
     link, title, score = find_match(new_fps)
-    shown = min(99.99, 90 + score * 10)
     if link and score > 0.5:
-        await msg.edit_text(f"لقيتها 👌\n{title}\nنسبة التطابق: {shown:.2f}%\n{link}")
+        await msg.edit_text(f"لقيتها 👌\n{title}\nنسبة التطابق: {score*100:.2f}%\n{link}")
     else:
-        await msg.edit_text(f"ملقيتش نفس التلاوة دي عند الشيخ على يوتيوب. اقرب حاجة كانت {shown:.2f}%")
+        await msg.edit_text(f"ملقيتش نفس التلاوة دي عند الشيخ على يوتيوب. اقرب حاجة كانت {score*100:.2f}%")
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("ابعتلي لينك ريلز او فيديو للشيخ محمد عبادة، وانا هجيبلك نفس التلاوة على يوتيوب 👌")
