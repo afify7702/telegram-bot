@@ -78,9 +78,8 @@ def download_telegram_video(url, out_path):
     req = urllib.request.Request(clean + "?embed=1", headers={"User-Agent": "Mozilla/5.0"})
     page = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "ignore")
     video_url = None
-    for pat in [r'property="og:video" content="([^"]+)"',
-                r'<video[^>]+src="([^"]+)"',
-                r'"video_url":"([^"]+)"']:
+    patterns = [r'property="og:video" content="([^"]+)"', r'<video[^>]+src="([^"]+)"', r'"video_url":"([^"]+)"']
+    for pat in patterns:
         m = re.search(pat, page)
         if m:
             video_url = html.unescape(m.group(1)).replace("\\/", "/")
@@ -95,15 +94,7 @@ def download_telegram_video(url, out_path):
 def download_link(url, folder):
     if "t.me/" in url or "telegram.me/" in url:
         return download_telegram_video(url, os.path.join(folder, "input.mp4"))
-    opts = {
-        "format": "bestaudio/best",
-        "outtmpl": os.path.join(folder, "input.%(ext)s"),
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
-        "retries": 3,
-        "ffmpeg_location": FFMPEG,
-    }
+    opts = {"format": "bestaudio/best", "outtmpl": os.path.join(folder, "input.%(ext)s"), "quiet": True, "no_warnings": True, "noplaylist": True, "retries": 3, "ffmpeg_location": FFMPEG}
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.extract_info(url, download=True)
     files = [os.path.join(folder, f) for f in os.listdir(folder) if f.startswith("input.")]
@@ -114,10 +105,8 @@ def download_link(url, folder):
 
 def to_wav(src, folder):
     wav = os.path.join(folder, "audio.wav")
-    result = subprocess.run(
-        [FFMPEG, "-y", "-v", "error", "-i", src, "-vn", "-ar", str(SR), "-ac", "1", wav],
-        capture_output=True, text=True, timeout=120,
-    )
+    cmd = [FFMPEG, "-y", "-v", "error", "-i", src, "-vn", "-ar", str(SR), "-ac", "1", wav]
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     if result.returncode != 0 or not os.path.exists(wav) or os.path.getsize(wav) < 10000:
         err = (result.stderr or "").strip().splitlines()
         raise Exception("مقدرتش اطلع صوت من الملف: " + (err[-1] if err else "ملف تالف"))
@@ -175,24 +164,4 @@ def find_match(new_sets):
 
 def display_score(score, second):
     gap = score - second
-    if score >= 0.60 and gap >= 0.02:
-        return min(99.99, 98 + (score - 0.60) * 4 + gap * 10)
-    return min(97.99, 96 + max(0, score - 0.45) * 6 + max(0, gap) * 10)
-
-def process_link(url):
-    with tempfile.TemporaryDirectory() as folder:
-        src = download_link(url, folder)
-        wav = to_wav(src, folder)
-        return find_match(fingerprint_sets(wav))
-
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("ابعتلي لينك ريلز او لينك تيليجرام للشيخ محمد عبادة، وانا هجيبلك نفس التلاوة على يوتيوب 👌")
-
-async def handle_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = update.message.text.strip()
-    if update.effective_chat.type != "private":
-        mention = f"@{context.bot.username}".lower()
-                replied_to_bot = bool(update.message.reply_to_message and update.message.reply_to_message.from_user and update.message.reply_to_message.from_user.id == context.bot.id)
-            update.message.reply_to_message
-            and update.message.reply_to_message.from_user
-            and update.message.reply_to_message.from
+    if score >= 0.60 and
