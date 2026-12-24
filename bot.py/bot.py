@@ -211,7 +211,10 @@ def find_match(sets):
                     dsc += part @ new_d[k]
                 dsc /= len(new_d)
                 scores = 0.6 * scores + 0.4 * dsc
-            s = float(scores.max())
+            slide = float(scores.max())
+            sims = new @ old.T
+            piece = float(sims.max(axis=1).mean())
+            s = 0.55 * slide + 0.45 * piece
             if idx not in best or s > best[idx][0]:
                 best[idx] = (s, link, title)
     results = sorted(best.values(), reverse=True)
@@ -278,7 +281,7 @@ async def handle(update, context):
         await msg.edit_text("مشكلة: " + str(e))
         return
     shown = shown_score(score, second)
-    if link and score > 0.5:
+    if link and score > 0.48:
         out = "لقيتها 👌\n" + title
         out += "\nنسبة التطابق: "
         out += f"{shown:.2f}%\n" + link
