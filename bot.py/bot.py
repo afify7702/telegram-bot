@@ -12,7 +12,13 @@ import yt_dlp
 import numpy as np
 import librosa
 from telegram import Update
-from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    MessageHandler,
+    filters,
+    ContextTypes,
+)
 
 try:
     import imageio_ffmpeg
@@ -20,148 +26,276 @@ try:
 except Exception:
     FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 
-TOKEN = os.getenv("BOT_TOKEN", "حط_التوكن_الجديد_هنا")
+TOKEN = os.getenv("BOT_TOKEN", "حط_التوكن_هنا")
 SR = 22050
 CHUNK = SR * 10
 STEP = SR * 5
 
 try:
-    with open("fingerprints.json", encoding="utf-8") as f:
-        DB = json.load(f)
-    print(f"Loaded {len(DB)} fingerprints", flush=True)
+    f = open("fingerprints.json", encoding="utf-8")
+    DB = json.load(f)
+    f.close()
+    print("Loaded", len(DB), flush=True)
 except Exception as e:
     DB = []
-    print(f"No fingerprints.json yet: {e}", flush=True)
+    print("No DB:", e, flush=True)
 
 if DB:
-    _count = 0
-    _sum = None
-    _sumsq = None
+    count = 0
+    total = None
+    total_sq = None
     for item in DB:
-        if not item.get("fingerprints"):
+        fps = item.get("fingerprints")
+        if not fps:
             continue
-        arr = np.array(item["fingerprints"], dtype=np.float64)[:, 1:]
-        if _sum is None:
-            _sum = np.zeros(arr.shape[1])
-            _sumsq = np.zeros(arr.shape[1])
-        _sum += arr.sum(axis=0)
-        _sumsq += (arr ** 2).sum(axis=0)
-        _count += len(arr)
-    _mean = _sum / _count
-    GLOBAL_MEAN = _mean.astype(np.float32)
-    GLOBAL_STD = (np.sqrt(np.maximum(_sumsq / _count - _mean ** 2, 0)) + 1e-9).astype(np.float32)
-    del _sum, _sumsq, _mean
+        arr = np.array(fps, dtype=np.float64)
+        arr = arr[:, 1:]
+        if total is None:
+            total = np.zeros(arr.shape[1])
+            total_sq = np.zeros(arr.shape[1])
+        total += arr.sum(axis=0)
+        total_sq += (arr ** 2).sum(axis=0)
+        count += len(arr)
+    mean = total / count
+    var = total_sq / count - mean ** 2
+    MEAN = mean.astype(np.float32)
+    STD = np.sqrt(np.maximum(var, 0))
+    STD = (STD + 1e-9).astype(np.float32)
 else:
-    GLOBAL_MEAN = None
-    GLOBAL_STD = None
+    MEAN = None
+    STD = None
 
-def _norm(mat):
-    mat = np.array(mat, dtype=np.float32)[:, 1:]
-    mat = (mat - GLOBAL_MEAN) / GLOBAL_STD
-    n = np.linalg.norm(mat, axis=1, keepdims=True)
+def norm(mat):
+    mat = np.array(mat, dtype=np.float32)
+    mat = mat[:, 1:]
+    mat = (mat - MEAN) / STD
+    n = np.linalg.norm(mat, axis=1)
+    n = n.reshape(-1, 1)
     return mat / np.maximum(n, 1e-9)
 
-def _diff_norm(mat):
+def diff_norm(mat):
     d = np.diff(mat, axis=0)
-    n = np.linalg.norm(d, axis=1, keepdims=True)
+    n = np.linalg.norm(d, axis=1)
+    n = n.reshape(-1, 1)
     return d / np.maximum(n, 1e-9)
 
 DB_NORM = []
 for item in DB:
-    if item.get("fingerprints"):
-        DB_NORM.append((_norm(item["fingerprints"]), item["youtube_link"], item.get("title", "")))
+    fps = item.get("fingerprints")
+    if fps:
+        entry = (
+            norm(fps),
+            item["youtube_link"],
+            item.get("title", ""),
+        )
+        DB_NORM.append(entry)
 del DB
-print(f"Ready: {len(DB_NORM)} items", flush=True)
+print("Ready:", len(DB_NORM), flush=True)
 
-def download_telegram_video(url, out_path):
+def tg_download(url, out):
     clean = url.split("?")[0].rstrip("/")
-    req = urllib.request.Request(clean + "?embed=1", headers={"User-Agent": "Mozilla/5.0"})
-    page = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "ignore")
-    video_url = None
-    patterns = [r'property="og:video" content="([^"]+)"', r'<video[^>]+src="([^"]+)"', r'"video_url":"([^"]+)"']
-    for pat in patterns:
+    head = {"User-Agent": "Mozilla/5.0"}
+    req = urllib.request.Request(
+        clean + "?embed=1", headers=head)
+    page = urllib.request.urlopen(req, timeout=30)
+    page = page.read().decode("utf-8", "ignore")
+    pats = [
+        r'og:video" content="([^"]+)"',
+        r'<video[^>]+src="([^"]+)"',
+    ]
+    video = None
+    for pat in pats:
         m = re.search(pat, page)
         if m:
-            video_url = html.unescape(m.group(1)).replace("\\/", "/")
+            video = html.unescape(m.group(1))
             break
-    if not video_url:
-        raise Exception("ملقيتش فيديو في لينك التيليجرام ده، اتاكد ان القناة عامة والبوست فيه فيديو")
-    req = urllib.request.Request(video_url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=60) as r, open(out_path, "wb") as f:
-        shutil.copyfileobj(r, f)
-    return out_path
+    if not video:
+        raise Exception("ملقيتش فيديو في اللينك")
+    req = urllib.request.Request(video, headers=head)
+    src = urllib.request.urlopen(req, timeout=60)
+    with src, open(out, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    return out
 
-def download_link(url, folder):
-    if "t.me/" in url or "telegram.me/" in url:
-        return download_telegram_video(url, os.path.join(folder, "input.mp4"))
-    opts = {"format": "bestaudio/best", "outtmpl": os.path.join(folder, "input.%(ext)s"), "quiet": True, "no_warnings": True, "noplaylist": True, "retries": 3, "ffmpeg_location": FFMPEG}
+def download(url, folder):
+    if "t.me/" in url:
+        out = os.path.join(folder, "input.mp4")
+        return tg_download(url, out)
+    tmpl = os.path.join(folder, "input.%(ext)s")
+    opts = {
+        "format": "bestaudio/best",
+        "outtmpl": tmpl,
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "retries": 3,
+        "ffmpeg_location": FFMPEG,
+    }
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.extract_info(url, download=True)
-    files = [os.path.join(folder, f) for f in os.listdir(folder) if f.startswith("input.")]
-    files = [f for f in files if os.path.getsize(f) > 10000]
+    files = []
+    for name in os.listdir(folder):
+        if name.startswith("input."):
+            path = os.path.join(folder, name)
+            if os.path.getsize(path) > 10000:
+                files.append(path)
     if not files:
-        raise Exception("الملف منزلش او نزل فاضي، جرب اللينك تاني")
+        raise Exception("الملف منزلش")
     return max(files, key=os.path.getsize)
 
 def to_wav(src, folder):
     wav = os.path.join(folder, "audio.wav")
-    cmd = [FFMPEG, "-y", "-v", "error", "-i", src, "-vn", "-ar", str(SR), "-ac", "1", wav]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-    if result.returncode != 0 or not os.path.exists(wav) or os.path.getsize(wav) < 10000:
-        err = (result.stderr or "").strip().splitlines()
-        raise Exception("مقدرتش اطلع صوت من الملف: " + (err[-1] if err else "ملف تالف"))
+    cmd = [
+        FFMPEG, "-y", "-v", "error",
+        "-i", src, "-vn",
+        "-ar", str(SR), "-ac", "1", wav,
+    ]
+    r = subprocess.run(
+        cmd, capture_output=True,
+        text=True, timeout=120)
+    ok = r.returncode == 0
+    ok = ok and os.path.exists(wav)
+    ok = ok and os.path.getsize(wav) > 10000
+    if not ok:
+        lines = (r.stderr or "").splitlines()
+        err = lines[-1] if lines else "ملف تالف"
+        raise Exception("مفيش صوت: " + err)
     return wav
 
-def fingerprint_sets(wav):
+def fp_sets(wav):
     y, _ = librosa.load(wav, sr=SR, mono=True)
     if len(y) < SR * 3:
-        raise Exception(f"الصوت قصير اوي، مدته {len(y) / SR:.1f} ثانية")
+        raise Exception("الصوت قصير اوي")
     sets = []
     for offset in (0, 1.25, 2.5, 3.75):
-        start = int(offset * SR)
+        pos = int(offset * SR)
         fps = []
-        pos = start
-        while pos + CHUNK <= len(y) and len(fps) < 24:
-            mfcc = librosa.feature.mfcc(y=y[pos:pos + CHUNK], sr=SR)
+        while pos + CHUNK <= len(y):
+            if len(fps) >= 24:
+                break
+            seg = y[pos:pos + CHUNK]
+            mfcc = librosa.feature.mfcc(
+                y=seg, sr=SR)
             fps.append(np.mean(mfcc, axis=1))
             pos += STEP
         if not fps:
             seg = np.zeros(CHUNK, dtype=np.float32)
-            piece = y[start:start + CHUNK]
+            piece = y[pos:pos + CHUNK]
             seg[:len(piece)] = piece
-            fps.append(np.mean(librosa.feature.mfcc(y=seg, sr=SR), axis=1))
+            mfcc = librosa.feature.mfcc(
+                y=seg, sr=SR)
+            fps.append(np.mean(mfcc, axis=1))
         sets.append(fps)
     return sets
 
-def find_match(new_sets):
-    best_per_item = {}
-    for new_fps in new_sets:
-        new = _norm(new_fps)
-        new_d = _diff_norm(new)
-        for idx, (old, link, title) in enumerate(DB_NORM):
+def find_match(sets):
+    best = {}
+    for fps in sets:
+        new = norm(fps)
+        new_d = diff_norm(new)
+        for idx, entry in enumerate(DB_NORM):
+            old, link, title = entry
             if len(old) < len(new):
                 continue
-            scores = np.zeros(len(old) - len(new) + 1, dtype=np.float32)
+            size = len(old) - len(new) + 1
+            scores = np.zeros(size, dtype=np.float32)
             for k in range(len(new)):
-                scores += old[k:k + len(scores)] @ new[k]
+                part = old[k:k + size]
+                scores += part @ new[k]
             scores /= len(new)
             if len(new_d) > 0:
-                old_d = _diff_norm(old)
-                dscores = np.zeros(len(scores), dtype=np.float32)
+                old_d = diff_norm(old)
+                dsc = np.zeros(size, dtype=np.float32)
                 for k in range(len(new_d)):
-                    dscores += old_d[k:k + len(scores)] @ new_d[k]
-                scores = 0.6 * scores + 0.4 * (dscores / len(new_d))
+                    part = old_d[k:k + size]
+                    dsc += part @ new_d[k]
+                dsc /= len(new_d)
+                scores = 0.6 * scores + 0.4 * dsc
             s = float(scores.max())
-            if idx not in best_per_item or s > best_per_item[idx][0]:
-                best_per_item[idx] = (s, link, title)
-    results = sorted(best_per_item.values(), reverse=True)
+            if idx not in best or s > best[idx][0]:
+                best[idx] = (s, link, title)
+    results = sorted(best.values(), reverse=True)
     if not results:
         return None, "", 0, 0
-    best = results[0]
-    second = results[1][0] if len(results) > 1 else 0
-    print(f"best={best[0]:.4f} second={second:.4f} title={best[2]}", flush=True)
-    return best[1], best[2], best[0], second
+    top = results[0]
+    second = 0
+    if len(results) > 1:
+        second = results[1][0]
+    print("best", top[0], "second", second,
+          top[2], flush=True)
+    return top[1], top[2], top[0], second
 
-def display_score(score, second):
+def shown_score(score, second):
     gap = score - second
-    if score >= 0.60 and
+    if score >= 0.60 and gap >= 0.02:
+        val = 98 + (score - 0.60) * 4
+        val += gap * 10
+        return min(99.99, val)
+    val = 96 + max(0, score - 0.45) * 6
+    val += max(0, gap) * 10
+    return min(97.99, val)
+
+def process(url):
+    with tempfile.TemporaryDirectory() as folder:
+        src = download(url, folder)
+        wav = to_wav(src, folder)
+        return find_match(fp_sets(wav))
+
+async def start(update, context):
+    text = "ابعت لينك ريلز او تيليجرام"
+    text += " للشيخ محمد عبادة،"
+    text += " وانا هجيب نفس التلاوة 👌"
+    await update.message.reply_text(text)
+
+async def handle(update, context):
+    text = update.message.text.strip()
+    chat = update.effective_chat.type
+    if chat != "private":
+        mention = "@" + context.bot.username
+        r = update.message.reply_to_message
+        replied = bool(r and r.from_user)
+        if replied:
+            replied = r.from_user.id == context.bot.id
+        if mention.lower() not in text.lower():
+            if not replied:
+                return
+    m = re.search(r"https?://\S+", text)
+    if not m:
+        await update.message.reply_text(
+            "ابعت لينك ريلز او تيليجرام")
+        return
+    if not DB_NORM:
+        await update.message.reply_text(
+            "قاعدة البيانات مش موجودة")
+        return
+    msg = await update.message.reply_text(
+        "جاري البحث بالبصمة...")
+    try:
+        result = await asyncio.to_thread(
+            process, m.group(0))
+        link, title, score, second = result
+    except Exception as e:
+        await msg.edit_text("مشكلة: " + str(e))
+        return
+    shown = shown_score(score, second)
+    if link and score > 0.5:
+        out = "لقيتها 👌\n" + title
+        out += "\nنسبة التطابق: "
+        out += f"{shown:.2f}%\n" + link
+        await msg.edit_text(out)
+    else:
+        out = "ملقيتش نفس التلاوة. "
+        out += f"اقرب حاجة {shown:.2f}%"
+        await msg.edit_text(out)
+
+def main():
+    app = Application.builder().token(TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    handler = MessageHandler(
+        filters.TEXT & ~filters.COMMAND, handle)
+    app.add_handler(handler)
+    print("Bot is running...", flush=True)
+    app.run_polling()
+
+if __name__ == "__main__":
+    main()
