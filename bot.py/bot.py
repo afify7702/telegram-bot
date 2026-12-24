@@ -71,8 +71,14 @@ def get_fingerprints(audio_path, max_chunks=12, offset=0):
         if len(piece) < STEP:
             break
     proc.kill()
+    if not fingerprints and len(buf) >= SR * 3:
+        padded = np.zeros(CHUNK, dtype=np.float32)
+        padded[:len(buf)] = buf[:CHUNK]
+        mfcc = librosa.feature.mfcc(y=padded, sr=SR)
+        fingerprints.append(np.mean(mfcc, axis=1))
     if not fingerprints:
-        raise Exception("الملف اللي نزل مش صوت حقيقي")
+        size = os.path.getsize(audio_path) if os.path.exists(audio_path) else 0
+        raise Exception(f"الملف اللي نزل مش صوت حقيقي، حجمه {size} بايت")
     return fingerprints
 
 def get_fingerprint_sets(audio_path):
