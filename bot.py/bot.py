@@ -1,4 +1,3 @@
-
 import os
 import re
 import json
@@ -227,6 +226,9 @@ def find_match(sets):
         second = results[1][0]
     print("best", top[0], "second", second,
           top[2], flush=True)
+    for r in results[:5]:
+        print("cand", round(r[0], 4), r[2],
+              flush=True)
     return top[1], top[2], top[0], second
 
 def shown_score(score, second):
