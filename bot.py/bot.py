@@ -232,6 +232,10 @@ def find_match(sets):
     for r in results[:5]:
         print("cand", round(r[0], 4), r[2],
               flush=True)
+    for i, r in enumerate(results):
+        if "A7Bz_AYhJhw" in r[1]:
+            print("TARGET", i + 1,
+                  round(r[0], 4), flush=True)
     return top[1], top[2], top[0], second
 
 def shown_score(score, second):
