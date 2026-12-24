@@ -26,6 +26,18 @@ except Exception as e:
     DB = []
     print(f"No fingerprints.json yet: {e}", flush=True)
 
+if DB:
+    _all = np.concatenate(
+        [np.array(item["fingerprints"], dtype=np.float64)[:, 1:] for item in DB if item.get("fingerprints")],
+        axis=0,
+    )
+    GLOBAL_MEAN = _all.mean(axis=0)
+    GLOBAL_STD = _all.std(axis=0) + 1e-9
+    del _all
+else:
+    GLOBAL_MEAN = None
+    GLOBAL_STD = None
+
 SR = 22050
 CHUNK = SR * 10
 STEP = SR * 5
@@ -57,83 +69,6 @@ def get_fingerprints(audio_path, max_chunks=12):
 
 def _norm(mat):
     mat = np.array(mat, dtype=np.float64)[:, 1:]
-    mat = mat - mat.mean(axis=1, keepdims=True)
+    mat = (mat - GLOBAL_MEAN) / GLOBAL_STD
     n = np.linalg.norm(mat, axis=1, keepdims=True)
-    return mat / np.maximum(n, 1e-9)
-
-def find_match(new_fps):
-    new = _norm(new_fps)
-    results = []
-    for item in DB:
-        old_list = item.get("fingerprints", [])
-        if len(old_list) < len(new):
-            continue
-        old = _norm(old_list)
-        scores = np.zeros(len(old) - len(new) + 1)
-        for k in range(len(new)):
-            scores += old[k:k + len(scores)] @ new[k]
-        scores /= len(new)
-        results.append((float(scores.max()), item["youtube_link"], item.get("title", "")))
-    if not results:
-        return None, "", 0
-    results.sort(reverse=True)
-    best = results[0]
-    second = results[1][0] if len(results) > 1 else 0
-    print(f"best={best[0]:.4f} second={second:.4f} title={best[2]}", flush=True)
-    return best[1], best[2], best[0]
-
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("ابعتلي لينك ريلز للشيخ محمد عبادة، وانا هجيبلك نفس التلاوة على يوتيوب 👌")
-
-async def handle_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = update.message.text.strip()
-    if "http" not in text:
-        await update.message.reply_text("ابعت لينك ريلز")
-        return
-    if not DB:
-        await update.message.reply_text("قاعدة البيانات لسه متبنتش، شغل build_db.py الاول")
-        return
-
-    msg = await update.message.reply_text("جاري البحث بالبصمة...")
-    audio_file = None
-    try:
-        for old in glob.glob("reel_audio.*"):
-            os.remove(old)
-        ydl_opts = {
-            'format': 'bestaudio/best',
-            'outtmpl': 'reel_audio.%(ext)s',
-            'quiet': True,
-            'noplaylist': True,
-            'ffmpeg_location': FFMPEG,
-        }
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(text, download=True)
-            audio_file = ydl.prepare_filename(info)
-        if not os.path.exists(audio_file):
-            files = glob.glob("reel_audio.*")
-            if not files:
-                raise Exception("الملف منزلش")
-            audio_file = files[0]
-        new_fps = get_fingerprints(audio_file, max_chunks=12)
-    except Exception as e:
-        await msg.edit_text(f"مقدرتش احمل الريلز او اطلع البصمة: {e}")
-        return
-    finally:
-        if audio_file and os.path.exists(audio_file):
-            os.remove(audio_file)
-
-    link, title, score = find_match(new_fps)
-    if link and score > 0.5:
-        await msg.edit_text(f"لقيتها 👌\n{title}\nنسبة التطابق: {score*100:.2f}%\n{link}")
-    else:
-        await msg.edit_text(f"ملقيتش نفس التلاوة دي عند الشيخ على يوتيوب. اقرب حاجة كانت {score*100:.2f}%")
-
-def main():
-    app = Application.builder().token(TOKEN).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_link))
-    print("Bot is running...", flush=True)
-    app.run_polling()
-
-if __name__ == "__main__":
-    main()
+    return mat / np
