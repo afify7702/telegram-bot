@@ -192,7 +192,7 @@ async def handle_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text.strip()
     if update.effective_chat.type != "private":
         mention = f"@{context.bot.username}".lower()
-        replied_to_bot = (
+                replied_to_bot = bool(update.message.reply_to_message and update.message.reply_to_message.from_user and update.message.reply_to_message.from_user.id == context.bot.id)
             update.message.reply_to_message
             and update.message.reply_to_message.from_user
             and update.message.reply_to_message.from
