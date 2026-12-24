@@ -225,14 +225,14 @@ def find_match(sets):
                 best[idx] = s
     windows = []
     for fps in sets[::2]:
-        if len(fps) <= 8:
+        if len(fps) <= 6:
             windows.append(fps)
         else:
-            starts = list(range(0, len(fps) - 7, 4))
-            if starts[-1] != len(fps) - 8:
-                starts.append(len(fps) - 8)
+            starts = list(range(0, len(fps) - 5, 3))
+            if starts[-1] != len(fps) - 6:
+                starts.append(len(fps) - 6)
             for st in starts:
-                windows.append(fps[st:st + 8])
+                windows.append(fps[st:st + 6])
     points = {}
     for win in windows:
         scores = score_all(win)
@@ -240,7 +240,8 @@ def find_match(sets):
             scores.items(),
             key=lambda x: x[1], reverse=True)
         for rank, (idx, s) in enumerate(ranked[:10]):
-            add = (10 - rank) * max(0.0, s)
+            add = (10 - rank)
+            add *= max(0.0, s - 0.30) ** 2 * 10
             points[idx] = points.get(idx, 0) + add
     vote = sorted(
         points.items(),
