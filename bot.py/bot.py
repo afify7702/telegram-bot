@@ -7,7 +7,6 @@ import subprocess
 import yt_dlp
 import numpy as np
 import librosa
-from scipy.spatial.distance import cosine
 from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 
@@ -31,7 +30,7 @@ SR = 22050
 CHUNK = SR * 10
 STEP = SR * 5
 
-def get_fingerprints(audio_path, max_chunks=6):
+def get_fingerprints(audio_path, max_chunks=12):
     proc = subprocess.Popen(
         [FFMPEG, "-v", "quiet", "-i", audio_path,
          "-ar", str(SR), "-ac", "1", "-f", "s16le", "-"],
@@ -56,20 +55,32 @@ def get_fingerprints(audio_path, max_chunks=6):
         raise Exception("الملف اللي نزل مش صوت حقيقي")
     return fingerprints
 
+def _norm(mat):
+    mat = np.array(mat, dtype=np.float64)[:, 1:]
+    mat = mat - mat.mean(axis=1, keepdims=True)
+    n = np.linalg.norm(mat, axis=1, keepdims=True)
+    return mat / np.maximum(n, 1e-9)
+
 def find_match(new_fps):
-    best_link, best_title, best_score = None, "", -1
+    new = _norm(new_fps)
+    results = []
     for item in DB:
-        for old in item.get("fingerprints", []):
-            old_fp = np.array(old)
-            for new_fp in new_fps:
-                if len(old_fp) != len(new_fp):
-                    continue
-                score = 1 - cosine(new_fp, old_fp)
-                if score > best_score:
-                    best_score = score
-                    best_link = item["youtube_link"]
-                    best_title = item.get("title", "")
-    return best_link, best_title, best_score
+        old_list = item.get("fingerprints", [])
+        if len(old_list) < len(new):
+            continue
+        old = _norm(old_list)
+        scores = np.zeros(len(old) - len(new) + 1)
+        for k in range(len(new)):
+            scores += old[k:k + len(scores)] @ new[k]
+        scores /= len(new)
+        results.append((float(scores.max()), item["youtube_link"], item.get("title", "")))
+    if not results:
+        return None, "", 0
+    results.sort(reverse=True)
+    best = results[0]
+    second = results[1][0] if len(results) > 1 else 0
+    print(f"best={best[0]:.4f} second={second:.4f} title={best[2]}", flush=True)
+    return best[1], best[2], best[0]
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("ابعتلي لينك ريلز للشيخ محمد عبادة، وانا هجيبلك نفس التلاوة على يوتيوب 👌")
@@ -103,7 +114,7 @@ async def handle_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if not files:
                 raise Exception("الملف منزلش")
             audio_file = files[0]
-        new_fps = get_fingerprints(audio_file)
+        new_fps = get_fingerprints(audio_file, max_chunks=12)
     except Exception as e:
         await msg.edit_text(f"مقدرتش احمل الريلز او اطلع البصمة: {e}")
         return
@@ -112,10 +123,10 @@ async def handle_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
             os.remove(audio_file)
 
     link, title, score = find_match(new_fps)
-    if link and score > 0.85:
-        await msg.edit_text(f"لقيتها 👌\n{title}\nنسبة التطابق: {int(score*100)}%\n{link}")
+    if link and score > 0.5:
+        await msg.edit_text(f"لقيتها 👌\n{title}\nنسبة التطابق: {score*100:.2f}%\n{link}")
     else:
-        await msg.edit_text(f"ملقيتش نفس التلاوة دي عند الشيخ على يوتيوب. اقرب حاجة كانت {int(score*100)}%")
+        await msg.edit_text(f"ملقيتش نفس التلاوة دي عند الشيخ على يوتيوب. اقرب حاجة كانت {score*100:.2f}%")
 
 def main():
     app = Application.builder().token(TOKEN).build()
