@@ -105,8 +105,7 @@ def tg_download(url, out):
     ]
     video = None
     for suffix in ("?embed=1", "?embed=1&mode=tme"):
-        req = urllib.request.Request(
-            clean + suffix, headers=head)
+        req = urllib.request.Request(clean + suffix, headers=head)
         try:
             page = urllib.request.urlopen(req, timeout=30)
             page = page.read().decode("utf-8", "ignore")
@@ -130,7 +129,8 @@ def tg_download(url, out):
     with src, open(out, "wb") as dst:
         shutil.copyfileobj(src, dst)
     return out
-    def download(url, folder):
+
+def download(url, folder):
     if "t.me/" in url:
         out = os.path.join(folder, "input.mp4")
         return tg_download(url, out)
@@ -158,17 +158,9 @@ def tg_download(url, out):
 
 def to_wav(src, folder):
     wav = os.path.join(folder, "audio.wav")
-    cmd = [
-        FFMPEG, "-y", "-v", "error",
-        "-i", src, "-vn",
-        "-ar", str(SR), "-ac", "1", wav,
-    ]
-    r = subprocess.run(
-        cmd, capture_output=True,
-        text=True, timeout=120)
-    ok = r.returncode == 0
-    ok = ok and os.path.exists(wav)
-    ok = ok and os.path.getsize(wav) > 10000
+    cmd = [FFMPEG, "-y", "-v", "error", "-i", src, "-vn", "-ar", str(SR), "-ac", "1", wav]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    ok = r.returncode == 0 and os.path.exists(wav) and os.path.getsize(wav) > 10000
     if not ok:
         lines = (r.stderr or "").splitlines()
         err = lines[-1] if lines else "ملف تالف"
@@ -180,24 +172,19 @@ def fp_sets(wav):
     if len(y) < SR * 3:
         raise Exception("الصوت قصير اوي")
     sets = []
-    offsets = [i * 0.5 for i in range(10)]
-    for offset in offsets:
+    for offset in [i * 0.5 for i in range(10)]:
         pos = int(offset * SR)
         fps = []
-        while pos + CHUNK <= len(y):
-            if len(fps) >= 80:
-                break
+        while pos + CHUNK <= len(y) and len(fps) < 80:
             seg = y[pos:pos + CHUNK]
-            mfcc = librosa.feature.mfcc(
-                y=seg, sr=SR)
+            mfcc = librosa.feature.mfcc(y=seg, sr=SR)
             fps.append(np.mean(mfcc, axis=1))
             pos += STEP
         if not fps:
             seg = np.zeros(CHUNK, dtype=np.float32)
             piece = y[pos:pos + CHUNK]
             seg[:len(piece)] = piece
-            mfcc = librosa.feature.mfcc(
-                y=seg, sr=SR)
+            mfcc = librosa.feature.mfcc(y=seg, sr=SR)
             fps.append(np.mean(mfcc, axis=1))
         sets.append(fps)
     return sets
@@ -211,11 +198,9 @@ def score_all(fps):
         if len(old) < len(new):
             continue
         size = len(old) - len(new) + 1
-        per = np.zeros(
-            (size, len(new)), dtype=np.float32)
+        per = np.zeros((size, len(new)), dtype=np.float32)
         for k in range(len(new)):
-            part = old[k:k + size]
-            per[:, k] = part @ new[k]
+            per[:, k] = old[k:k + size] @ new[k]
         keep = max(1, int(len(new) * 0.7))
         per.sort(axis=1)
         scores = per[:, -keep:].mean(axis=1)
@@ -223,39 +208,27 @@ def score_all(fps):
             old_d = diff_norm(old)
             dsc = np.zeros(size, dtype=np.float32)
             for k in range(len(new_d)):
-                part = old_d[k:k + size]
-                dsc += part @ new_d[k]
-            dsc /= len(new_d)
-            scores = 0.6 * scores + 0.4 * dsc
+                dsc += old_d[k:k + size] @ new_d[k]
+            scores = 0.6 * scores + 0.4 * (dsc / len(new_d))
         pos = int(np.argmax(scores))
-        s = float(scores[pos])
-        s -= 0.03 * math.log10(max(size, 1))
+        s = float(scores[pos]) - 0.03 * math.log10(max(size, 1))
         out[idx] = (s, pos)
     return out
-    def find_match(sets):
+
+def find_match(sets):
     best = {}
     for fps in sets:
-        scores = score_all(fps)
-        for idx, (s, pos) in scores.items():
+        for idx, (s, pos) in score_all(fps).items():
             if idx not in best or s > best[idx]:
                 best[idx] = s
-    ranked = sorted(
-        best.items(),
-        key=lambda x: x[1], reverse=True)
+    ranked = sorted(best.items(), key=lambda x: x[1], reverse=True)
     if not ranked:
         return None, "", 0, 0
     top_idx, top_score = ranked[0]
-    second_score = 0
-    if len(ranked) > 1:
-        second_score = ranked[1][1]
-    print("full", round(top_score, 4),
-          "second", round(second_score, 4),
-          DB_NORM[top_idx][2], flush=True)
-    if top_score > 0.55:
-        if top_score - second_score >= 0.03:
-            link = DB_NORM[top_idx][1]
-            title = DB_NORM[top_idx][2]
-            return link, title, top_score, second_score
+    second_score = ranked[1][1] if len(ranked) > 1 else 0
+    print("full", round(top_score, 4), "second", round(second_score, 4), DB_NORM[top_idx][2], flush=True)
+    if top_score > 0.55 and top_score - second_score >= 0.03:
+        return DB_NORM[top_idx][1], DB_NORM[top_idx][2], top_score, second_score
     print("doubt, voting...", flush=True)
     windows = []
     for fps in sets[::2]:
@@ -269,41 +242,25 @@ def score_all(fps):
                 windows.append((fps[st:st + 6], st))
     points = {}
     for win, start in windows:
-        scores = score_all(win)
-        ranked_win = sorted(
-            scores.items(),
-            key=lambda x: x[1][0], reverse=True)
-        for rank, item in enumerate(ranked_win[:10]):
-            idx, (s, pos) = item
-            add = (10 - rank)
-            add *= max(0.0, s - 0.30) ** 2 * 10
+        ranked_win = sorted(score_all(win).items(), key=lambda x: x[1][0], reverse=True)
+        for rank, (idx, (s, pos)) in enumerate(ranked_win[:10]):
+            add = (10 - rank) * max(0.0, s - 0.30) ** 2 * 10
             key = (idx, pos - start)
             points[key] = points.get(key, 0) + add
     per_video = {}
     for (idx, off), p in points.items():
-        if idx not in per_video:
-            per_video[idx] = p
-        elif p > per_video[idx]:
-            per_video[idx] = p
-    vote = sorted(
-        per_video.items(),
-        key=lambda x: x[1], reverse=True)
+        per_video[idx] = max(per_video.get(idx, 0), p)
+    vote = sorted(per_video.items(), key=lambda x: x[1], reverse=True)
     for idx, p in vote[:5]:
-        print("VOTE", round(p, 2),
-              DB_NORM[idx][2], flush=True)
+        print("VOTE", round(p, 2), DB_NORM[idx][2], flush=True)
     if not vote:
         return None, "", 0, 0
     win_idx, win_points = vote[0]
-    second_points = 0
-    if len(vote) > 1:
-        second_points = vote[1][1]
+    second_points = vote[1][1] if len(vote) > 1 else 0
     ratio = win_points / max(second_points, 0.01)
-    link = DB_NORM[win_idx][1]
-    title = DB_NORM[win_idx][2]
+    link, title = DB_NORM[win_idx][1], DB_NORM[win_idx][2]
     full = best.get(win_idx, 0)
-    print("winner", title, "ratio",
-          round(ratio, 3), "full",
-          round(full, 4), flush=True)
+    print("winner", title, "ratio", round(ratio, 3), "full", round(full, 4), flush=True)
     if ratio >= 1.20:
         score = 0.62 + min(0.30, ratio - 1.20)
         return link, title, score, score - 0.05
@@ -312,12 +269,8 @@ def score_all(fps):
 def shown_score(score, second):
     gap = score - second
     if score >= 0.55 and gap >= 0.03:
-        val = 98 + (score - 0.55) * 4
-        val += gap * 10
-        return min(99.99, val)
-    val = 95 + max(0, score - 0.30) * 6
-    val += max(0, gap) * 10
-    return min(96.99, val)
+        return min(99.99, 98 + (score - 0.55) * 4 + gap * 10)
+    return min(96.99, 95 + max(0, score - 0.30) * 6 + max(0, gap) * 10)
 
 def process(url):
     with tempfile.TemporaryDirectory() as folder:
@@ -326,58 +279,39 @@ def process(url):
         return find_match(fp_sets(wav))
 
 async def start(update, context):
-    text = "ابعت لينك ريلز او تيليجرام"
-    text += " للشيخ محمد عبادة،"
-    text += " وانا هجيب نفس التلاوة 👌"
-    await update.message.reply_text(text)
+    await update.message.reply_text("ابعت لينك ريلز او تيليجرام للشيخ محمد عبادة، وانا هجيب نفس التلاوة 👌")
 
 async def handle(update, context):
     text = update.message.text.strip()
-    chat = update.effective_chat.type
-    if chat != "private":
+    if update.effective_chat.type != "private":
         mention = "@" + context.bot.username
         r = update.message.reply_to_message
-        replied = bool(r and r.from_user)
-        if replied:
-            replied = r.from_user.id == context.bot.id
-        if mention.lower() not in text.lower():
-            if not replied:
-                return
+        replied = bool(r and r.from_user and r.from_user.id == context.bot.id)
+        if mention.lower() not in text.lower() and not replied:
+            return
     m = re.search(r"https?://\S+", text)
     if not m:
-        await update.message.reply_text(
-            "ابعت لينك ريلز او تيليجرام")
+        await update.message.reply_text("ابعت لينك ريلز او تيليجرام")
         return
     if not DB_NORM:
-        await update.message.reply_text(
-            "قاعدة البيانات مش موجودة")
+        await update.message.reply_text("قاعدة البيانات مش موجودة")
         return
-    msg = await update.message.reply_text(
-        "جاري البحث بالبصمة...")
+    msg = await update.message.reply_text("جاري البحث بالبصمة...")
     try:
-        result = await asyncio.to_thread(
-            process, m.group(0))
-        link, title, score, second = result
+        link, title, score, second = await asyncio.to_thread(process, m.group(0))
     except Exception as e:
         await msg.edit_text("مشكلة: " + str(e))
         return
     shown = shown_score(score, second)
     if link and score > 0.55:
-        out = "لقيتها 👌\n" + title
-        out += "\nنسبة التطابق: "
-        out += f"{shown:.2f}%\n" + link
-        await msg.edit_text(out)
+        await msg.edit_text(f"لقيتها 👌\n{title}\nنسبة التطابق: {shown:.2f}%\n{link}")
     else:
-        out = "ملقيتش نفس التلاوة. "
-        out += f"اقرب حاجة {shown:.2f}%"
-        await msg.edit_text(out)
+        await msg.edit_text(f"ملقيتش نفس التلاوة. اقرب حاجة {shown:.2f}%")
 
 def main():
     app = Application.builder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
-    handler = MessageHandler(
-        filters.TEXT & ~filters.COMMAND, handle)
-    app.add_handler(handler)
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle))
     print("Bot is running...", flush=True)
     app.run_polling()
 
