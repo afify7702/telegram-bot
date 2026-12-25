@@ -109,10 +109,19 @@ def tg_download(url, out):
     print("Telegram:", channel, msg_id, flush=True)
     with TelegramClient(StringSession(), API_ID, API_HASH) as client:
         client.start(bot_token=TOKEN)
-        msg = client.get_messages(channel, ids=msg_id)
+        me = client.get_me()
+        print("Bot:", me.id, me.username, flush=True)
+        entity = client.get_entity(channel)
+        print("Entity:", entity.id, type(entity).__name__, flush=True)
+        msg = client.get_messages(entity, ids=msg_id)
+        print("Msg:", msg, flush=True)
+        if msg:
+            print("Media:", type(msg.media).__name__ if msg.media else None, flush=True)
+            print("File:", msg.file, flush=True)
         if not msg or not msg.media:
             raise Exception("ملقيتش فيديو في اللينك")
         path = client.download_media(msg, file=out)
+        print("Downloaded:", path, flush=True)
     if not path or not os.path.exists(out):
         raise Exception("الفيديو منزلش")
     return out
