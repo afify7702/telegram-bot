@@ -29,6 +29,8 @@ except Exception:
     FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 
 TOKEN = os.getenv("BOT_TOKEN", "حط_التوكن_هنا")
+API_ID = int(os.getenv("API_ID", "0"))
+API_HASH = os.getenv("API_HASH", "")
 SR = 22050
 CHUNK = SR * 10
 STEP = SR * 5
@@ -95,39 +97,24 @@ gc.collect()
 print("Ready:", len(DB_NORM), flush=True)
 
 def tg_download(url, out):
-    clean = url.split("?")[0].rstrip("/")
-    head = {"User-Agent": "Mozilla/5.0"}
-    pats = [
-        r'<video[^>]+src="([^"]+)"',
-        r'<source[^>]+src="([^"]+)"',
-        r'og:video" content="([^"]+)"',
-        r'"(https://[^"]+\.mp4[^"]*)"',
-    ]
-    video = None
-    for suffix in ("?embed=1", "?embed=1&mode=tme"):
-        req = urllib.request.Request(clean + suffix, headers=head)
-        try:
-            page = urllib.request.urlopen(req, timeout=30)
-            page = page.read().decode("utf-8", "ignore")
-        except Exception as e:
-            print("Telegram page:", e, flush=True)
-            continue
-        for pat in pats:
-            m = re.search(pat, page)
-            if m:
-                video = html.unescape(m.group(1))
-                video = video.replace("\\/", "/")
-                break
-        if video:
-            break
-    print("Telegram direct:", video, flush=True)
-    if not video:
-        raise Exception("ملقيتش فيديو في اللينك")
-    head["Referer"] = "https://t.me/"
-    req = urllib.request.Request(video, headers=head)
-    src = urllib.request.urlopen(req, timeout=60)
-    with src, open(out, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+    m = re.search(r"t\.me/([A-Za-z0-9_]+)/(\d+)", url)
+    if not m:
+        raise Exception("لينك تيليجرام مش مفهوم")
+    if not API_ID or not API_HASH:
+        raise Exception("API_ID او API_HASH مش موجودين")
+    from telethon.sync import TelegramClient
+    from telethon.sessions import StringSession
+    channel = m.group(1)
+    msg_id = int(m.group(2))
+    print("Telegram:", channel, msg_id, flush=True)
+    with TelegramClient(StringSession(), API_ID, API_HASH) as client:
+        client.start(bot_token=TOKEN)
+        msg = client.get_messages(channel, ids=msg_id)
+        if not msg or not msg.media:
+            raise Exception("ملقيتش فيديو في اللينك")
+        path = client.download_media(msg, file=out)
+    if not path or not os.path.exists(out):
+        raise Exception("الفيديو منزلش")
     return out
 
 def download(url, folder):
