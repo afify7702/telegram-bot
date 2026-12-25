@@ -1,5 +1,6 @@
 import os
 import re
+import gc
 import json
 import html
 import math
@@ -33,34 +34,37 @@ CHUNK = SR * 10
 STEP = SR * 5
 
 try:
-    f = open("fingerprints.json", encoding="utf-8")
-    DB = json.load(f)
-    f.close()
+    with open("fingerprints.json", encoding="utf-8") as f:
+        DB = json.load(f)
     print("Loaded", len(DB), flush=True)
 except Exception as e:
     DB = []
     print("No DB:", e, flush=True)
 
 if DB:
-    rows = []
+    count = 0
+    total = None
+    total_sq = None
     for item in DB:
         fps = item.get("fingerprints")
-        if fps:
-            arr = np.array(fps, dtype=np.float64)
-            rows.append(arr[:, 1:])
-    all_rows = np.vstack(rows)
-    MEAN = all_rows.mean(axis=0)
-    centered = all_rows - MEAN
-    cov = centered.T @ centered
-    cov /= len(all_rows)
+        if not fps:
+            continue
+        arr = np.array(fps, dtype=np.float64)[:, 1:]
+        if total is None:
+            total = np.zeros(arr.shape[1])
+            total_sq = np.zeros((arr.shape[1], arr.shape[1]))
+        count += len(arr)
+        total += arr.sum(axis=0)
+        total_sq += arr.T @ arr
+    mean64 = total / count
+    cov = total_sq / count - np.outer(mean64, mean64)
     vals, vecs = np.linalg.eigh(cov)
     floor = np.median(vals) * 0.05
     vals = np.maximum(vals, floor)
-    W = vecs @ np.diag(1.0 / np.sqrt(vals))
-    W = W @ vecs.T
-    MEAN = MEAN.astype(np.float32)
+    W = vecs @ np.diag(1.0 / np.sqrt(vals)) @ vecs.T
+    MEAN = mean64.astype(np.float32)
     W = W.astype(np.float32)
-    del rows, all_rows, centered, cov
+    del total, total_sq, mean64, cov, vals, vecs
 else:
     MEAN = None
     W = None
@@ -69,27 +73,25 @@ def norm(mat):
     mat = np.array(mat, dtype=np.float32)
     mat = mat[:, 1:]
     mat = (mat - MEAN) @ W
-    n = np.linalg.norm(mat, axis=1)
-    n = n.reshape(-1, 1)
+    n = np.linalg.norm(mat, axis=1, keepdims=True)
     return mat / np.maximum(n, 1e-9)
 
 def diff_norm(mat):
     d = np.diff(mat, axis=0)
-    n = np.linalg.norm(d, axis=1)
-    n = n.reshape(-1, 1)
+    n = np.linalg.norm(d, axis=1, keepdims=True)
     return d / np.maximum(n, 1e-9)
 
 DB_NORM = []
 for item in DB:
     fps = item.get("fingerprints")
     if fps:
-        entry = (
-            norm(fps),
+        DB_NORM.append((
+            norm(fps).astype(np.float16),
             item["youtube_link"],
             item.get("title", ""),
-        )
-        DB_NORM.append(entry)
+        ))
 del DB
+gc.collect()
 print("Ready:", len(DB_NORM), flush=True)
 
 def tg_download(url, out):
@@ -194,7 +196,7 @@ def score_all(fps):
     new_d = diff_norm(new)
     out = {}
     for idx, entry in enumerate(DB_NORM):
-        old, link, title = entry
+        old = entry[0].astype(np.float32)
         if len(old) < len(new):
             continue
         size = len(old) - len(new) + 1
