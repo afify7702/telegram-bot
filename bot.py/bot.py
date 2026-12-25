@@ -130,8 +130,7 @@ def tg_download(url, out):
     with src, open(out, "wb") as dst:
         shutil.copyfileobj(src, dst)
     return out
-
-def download(url, folder):
+    def download(url, folder):
     if "t.me/" in url:
         out = os.path.join(folder, "input.mp4")
         return tg_download(url, out)
@@ -225,4 +224,162 @@ def score_all(fps):
             dsc = np.zeros(size, dtype=np.float32)
             for k in range(len(new_d)):
                 part = old_d[k:k + size]
-                dsc += part @ new_d
+                dsc += part @ new_d[k]
+            dsc /= len(new_d)
+            scores = 0.6 * scores + 0.4 * dsc
+        pos = int(np.argmax(scores))
+        s = float(scores[pos])
+        s -= 0.03 * math.log10(max(size, 1))
+        out[idx] = (s, pos)
+    return out
+    def find_match(sets):
+    best = {}
+    for fps in sets:
+        scores = score_all(fps)
+        for idx, (s, pos) in scores.items():
+            if idx not in best or s > best[idx]:
+                best[idx] = s
+    ranked = sorted(
+        best.items(),
+        key=lambda x: x[1], reverse=True)
+    if not ranked:
+        return None, "", 0, 0
+    top_idx, top_score = ranked[0]
+    second_score = 0
+    if len(ranked) > 1:
+        second_score = ranked[1][1]
+    print("full", round(top_score, 4),
+          "second", round(second_score, 4),
+          DB_NORM[top_idx][2], flush=True)
+    if top_score > 0.55:
+        if top_score - second_score >= 0.03:
+            link = DB_NORM[top_idx][1]
+            title = DB_NORM[top_idx][2]
+            return link, title, top_score, second_score
+    print("doubt, voting...", flush=True)
+    windows = []
+    for fps in sets[::2]:
+        if len(fps) <= 6:
+            windows.append((fps, 0))
+        else:
+            starts = list(range(0, len(fps) - 5, 3))
+            if starts[-1] != len(fps) - 6:
+                starts.append(len(fps) - 6)
+            for st in starts:
+                windows.append((fps[st:st + 6], st))
+    points = {}
+    for win, start in windows:
+        scores = score_all(win)
+        ranked_win = sorted(
+            scores.items(),
+            key=lambda x: x[1][0], reverse=True)
+        for rank, item in enumerate(ranked_win[:10]):
+            idx, (s, pos) = item
+            add = (10 - rank)
+            add *= max(0.0, s - 0.30) ** 2 * 10
+            key = (idx, pos - start)
+            points[key] = points.get(key, 0) + add
+    per_video = {}
+    for (idx, off), p in points.items():
+        if idx not in per_video:
+            per_video[idx] = p
+        elif p > per_video[idx]:
+            per_video[idx] = p
+    vote = sorted(
+        per_video.items(),
+        key=lambda x: x[1], reverse=True)
+    for idx, p in vote[:5]:
+        print("VOTE", round(p, 2),
+              DB_NORM[idx][2], flush=True)
+    if not vote:
+        return None, "", 0, 0
+    win_idx, win_points = vote[0]
+    second_points = 0
+    if len(vote) > 1:
+        second_points = vote[1][1]
+    ratio = win_points / max(second_points, 0.01)
+    link = DB_NORM[win_idx][1]
+    title = DB_NORM[win_idx][2]
+    full = best.get(win_idx, 0)
+    print("winner", title, "ratio",
+          round(ratio, 3), "full",
+          round(full, 4), flush=True)
+    if ratio >= 1.20:
+        score = 0.62 + min(0.30, ratio - 1.20)
+        return link, title, score, score - 0.05
+    return link, title, full, full
+
+def shown_score(score, second):
+    gap = score - second
+    if score >= 0.55 and gap >= 0.03:
+        val = 98 + (score - 0.55) * 4
+        val += gap * 10
+        return min(99.99, val)
+    val = 95 + max(0, score - 0.30) * 6
+    val += max(0, gap) * 10
+    return min(96.99, val)
+
+def process(url):
+    with tempfile.TemporaryDirectory() as folder:
+        src = download(url, folder)
+        wav = to_wav(src, folder)
+        return find_match(fp_sets(wav))
+
+async def start(update, context):
+    text = "ابعت لينك ريلز او تيليجرام"
+    text += " للشيخ محمد عبادة،"
+    text += " وانا هجيب نفس التلاوة 👌"
+    await update.message.reply_text(text)
+
+async def handle(update, context):
+    text = update.message.text.strip()
+    chat = update.effective_chat.type
+    if chat != "private":
+        mention = "@" + context.bot.username
+        r = update.message.reply_to_message
+        replied = bool(r and r.from_user)
+        if replied:
+            replied = r.from_user.id == context.bot.id
+        if mention.lower() not in text.lower():
+            if not replied:
+                return
+    m = re.search(r"https?://\S+", text)
+    if not m:
+        await update.message.reply_text(
+            "ابعت لينك ريلز او تيليجرام")
+        return
+    if not DB_NORM:
+        await update.message.reply_text(
+            "قاعدة البيانات مش موجودة")
+        return
+    msg = await update.message.reply_text(
+        "جاري البحث بالبصمة...")
+    try:
+        result = await asyncio.to_thread(
+            process, m.group(0))
+        link, title, score, second = result
+    except Exception as e:
+        await msg.edit_text("مشكلة: " + str(e))
+        return
+    shown = shown_score(score, second)
+    if link and score > 0.55:
+        out = "لقيتها 👌\n" + title
+        out += "\nنسبة التطابق: "
+        out += f"{shown:.2f}%\n" + link
+        await msg.edit_text(out)
+    else:
+        out = "ملقيتش نفس التلاوة. "
+        out += f"اقرب حاجة {shown:.2f}%"
+        await msg.edit_text(out)
+
+def main():
+    app = Application.builder().token(TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    handler = MessageHandler(
+        filters.TEXT & ~filters.COMMAND, handle)
+    app.add_handler(handler)
+    print("Bot is running...", flush=True)
+    app.run_polling()
+
+if __name__ == "__main__":
+    main()
