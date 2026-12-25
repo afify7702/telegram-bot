@@ -102,29 +102,35 @@ def tg_download(url, out):
         raise Exception("لينك تيليجرام مش مفهوم")
     if not API_ID or not API_HASH:
         raise Exception("API_ID او API_HASH مش موجودين")
-    from telethon.sync import TelegramClient
-    from telethon.sessions import StringSession
     channel = m.group(1)
     msg_id = int(m.group(2))
     print("Telegram:", channel, msg_id, flush=True)
-    print("Token ok:", ":" in TOKEN, len(TOKEN), flush=True)
-    with TelegramClient(StringSession(), API_ID, API_HASH) as client:
-        client.connect()
-        if not client.is_user_authorized():
-            client.sign_in(bot_token=TOKEN)
-        me = client.get_me()
-        print("Bot:", me.id, me.username, flush=True)
-        entity = client.get_entity(channel)
-        print("Entity:", entity.id, type(entity).__name__, flush=True)
-        msg = client.get_messages(entity, ids=msg_id)
-        print("Msg:", msg, flush=True)
-        if msg:
-            print("Media:", type(msg.media).__name__ if msg.media else None, flush=True)
-            print("File:", msg.file, flush=True)
-        if not msg or not msg.media:
-            raise Exception("ملقيتش فيديو في اللينك")
-        path = client.download_media(msg, file=out)
-        print("Downloaded:", path, flush=True)
+
+    async def run():
+        from telethon import TelegramClient
+        from telethon.sessions import StringSession
+        client = TelegramClient(StringSession(), API_ID, API_HASH)
+        await client.connect()
+        try:
+            if not await client.is_user_authorized():
+                await client.sign_in(bot_token=TOKEN)
+            me = await client.get_me()
+            print("Bot:", me.id, me.username, flush=True)
+            entity = await client.get_entity(channel)
+            print("Entity:", entity.id, type(entity).__name__, flush=True)
+            msg = await client.get_messages(entity, ids=msg_id)
+            print("Msg:", msg, flush=True)
+            if msg:
+                print("Media:", type(msg.media).__name__ if msg.media else None, flush=True)
+            if not msg or not msg.media:
+                raise Exception("ملقيتش فيديو في اللينك")
+            path = await client.download_media(msg, file=out)
+            print("Downloaded:", path, flush=True)
+            return path
+        finally:
+            await client.disconnect()
+
+    path = asyncio.run(run())
     if not path or not os.path.exists(out):
         raise Exception("الفيديو منزلش")
     return out
