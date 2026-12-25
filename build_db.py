@@ -7,7 +7,10 @@ for k in list(os.environ):
     if k.startswith("FADEHOST") or k in ("NODE_OPTIONS", "NODE_PATH"):
         del os.environ[k]
 
-CHANNEL_URL = "https://www.youtube.com/@mohoobada/videos"
+CHANNEL_URLS = [
+    "https://www.youtube.com/@mohoobada/videos",
+    "https://www.youtube.com/@telawaatmoobada/videos",
+]
 BUN_PATH = os.path.abspath("bun-linux-x64-baseline/bun")
 
 if not os.path.exists(BUN_PATH):
@@ -36,10 +39,18 @@ OPTS = {'js_runtimes': {'bun': {'path': BUN_PATH}}, 'ffmpeg_location': FFMPEG}
 if os.path.exists("cookies.txt"):
     OPTS["cookiefile"] = "cookies.txt"
 
-print("بجيب كل فيديوهات القناة...")
-with yt_dlp.YoutubeDL({**OPTS, 'quiet': True, 'extract_flat': True}) as ydl:
-    videos = ydl.extract_info(CHANNEL_URL, download=False)['entries']
-    print(f"لقيت {len(videos)} فيديو")
+print("بجيب كل فيديوهات القناتين...")
+videos = []
+seen_ids = set()
+for channel_url in CHANNEL_URLS:
+    with yt_dlp.YoutubeDL({**OPTS, 'quiet': True, 'extract_flat': True}) as ydl:
+        entries = ydl.extract_info(channel_url, download=False)['entries']
+    new_entries = [v for v in entries if v and v.get('id') and v['id'] not in seen_ids]
+    seen_ids.update(v['id'] for v in new_entries)
+    videos += new_entries
+    print(f"{channel_url} : لقيت {len(entries)} فيديو")
+
+print(f"المجموع {len(videos)} فيديو من القناتين")
 
 db = []
 if os.path.exists("fingerprints.json"):
@@ -114,4 +125,4 @@ for v in videos:
                 pass
         gc.collect()
 
-print(f"خلصت! نجح {len(db)} من {len(videos)}")
+print(f"خلصت! بقى عندنا {len(db)} تلاوة مبصمة")
