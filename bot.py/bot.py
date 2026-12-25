@@ -28,9 +28,9 @@ try:
 except Exception:
     FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 
-TOKEN = os.getenv("BOT_TOKEN", "حط_التوكن_هنا")
+TOKEN = os.getenv("BOT_TOKEN", "حط_التوكن_هنا").strip()
 API_ID = int(os.getenv("API_ID", "0"))
-API_HASH = os.getenv("API_HASH", "")
+API_HASH = os.getenv("API_HASH", "").strip()
 SR = 22050
 CHUNK = SR * 10
 STEP = SR * 5
@@ -107,8 +107,11 @@ def tg_download(url, out):
     channel = m.group(1)
     msg_id = int(m.group(2))
     print("Telegram:", channel, msg_id, flush=True)
+    print("Token ok:", ":" in TOKEN, len(TOKEN), flush=True)
     with TelegramClient(StringSession(), API_ID, API_HASH) as client:
-        client.start(bot_token=TOKEN)
+        client.connect()
+        if not client.is_user_authorized():
+            client.sign_in(bot_token=TOKEN)
         me = client.get_me()
         print("Bot:", me.id, me.username, flush=True)
         entity = client.get_entity(channel)
