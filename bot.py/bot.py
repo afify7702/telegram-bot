@@ -130,7 +130,8 @@ def tg_download(url, out):
     with src, open(out, "wb") as dst:
         shutil.copyfileobj(src, dst)
     return out
-    def download(url, folder): if "t.me/" in url:
+    def download(url, folder):
+    if "t.me/" in url:
         out = os.path.join(folder, "input.mp4")
         return tg_download(url, out)
     tmpl = os.path.join(folder, "input.%(ext)s")
