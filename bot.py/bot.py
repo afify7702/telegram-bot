@@ -192,53 +192,55 @@ def download(url, folder):
     if "t.me/" in url:
         out = os.path.join(folder, "input.mp4")
         return tg_download(url, out)
-    tmpl = os.path.join(folder, "input.%(ext)s")
-    clients = ["android_vr", "tv", "web_safari", "mweb", "ios", "android"]
-    cookies = os.getenv("YT_COOKIES", "").strip()
+
+    import glob, stat, urllib.request, zipfile
+    bun_path = os.path.abspath("bun-linux-x64-baseline/bun")
+    if not os.path.exists(bun_path):
+        print("بنزل Bun...", flush=True)
+        urllib.request.urlretrieve(
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-linux-x64-baseline.zip",
+            "bun.zip"
+        )
+        with zipfile.ZipFile("bun.zip") as z:
+            z.extractall(".")
+        os.chmod(bun_path, os.stat(bun_path).st_mode | stat.S_IEXEC)
+        print("Bun جاهز", flush=True)
+
     cookie_path = None
-    if cookies:
+    ck = os.getenv("YT_COOKIES", "").replace("\\n", "\n").strip()
+    if ck:
+        pattern = r"(#HttpOnly_)?(\.?[\w.-]+\.[a-z]{2,})\s+(TRUE|FALSE)\s+(\S+)\s+(TRUE|FALSE)\s+(\d+)\s+(\S+)\s+(\S+)"
+        lines = []
+        for m in re.finditer(pattern, ck):
+            prefix = m.group(1) or ""
+            lines.append(prefix + "\t".join(m.groups()[1:]))
         cookie_path = os.path.join(folder, "cookies.txt")
         with open(cookie_path, "w", encoding="utf-8") as f:
-            f.write(cookies.replace("\\n", "\n"))
-        print("Using YT cookies", flush=True)
-    last_err = None
-    for client_name in clients:
-        for name in os.listdir(folder):
-            if name.startswith("input."):
-                os.remove(os.path.join(folder, name))
-        opts = {
-            "format": "bestaudio/best",
-            "outtmpl": tmpl,
-            "quiet": True,
-            "no_warnings": True,
-            "noplaylist": True,
-            "retries": 1,
-            "ffmpeg_location": FFMPEG,
-            "extractor_args": {
-                "youtube": {
-                    "player_client": [client_name],
-                }
-            },
-        }
-        if cookie_path:
-            opts["cookiefile"] = cookie_path
-        try:
-            print("Trying client:", client_name, flush=True)
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                ydl.extract_info(url, download=True)
-            files = []
-            for name in os.listdir(folder):
-                if name.startswith("input."):
-                    path = os.path.join(folder, name)
-                    if os.path.getsize(path) > 10000:
-                        files.append(path)
-            if files:
-                print("Client worked:", client_name, flush=True)
-                return max(files, key=os.path.getsize)
-        except Exception as e:
-            last_err = e
-            print("Client failed:", client_name, str(e)[:120], flush=True)
-    raise last_err or Exception("الملف منزلش")
+            f.write("# Netscape HTTP Cookie File\n" + "\n".join(lines) + "\n")
+        print("الكوكيز جاهزة:", len(lines), flush=True)
+
+    base = os.path.join(folder, "input")
+    opts = {
+        "js_runtimes": {"bun": {"path": bun_path}},
+        "ffmpeg_location": FFMPEG,
+        "format": "249/139/250/140/bestaudio",
+        "outtmpl": base + ".%(ext)s",
+        "quiet": True,
+        "noprogress": True,
+        "noplaylist": True,
+        "concurrent_fragment_downloads": 8,
+    }
+    if cookie_path:
+        opts["cookiefile"] = cookie_path
+
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        ydl.download([url])
+
+    files = [p for p in glob.glob(base + ".*") if os.path.getsize(p) > 10000]
+    if not files:
+        raise Exception("الملف منزلش")
+    print("نزل الشورتس تمام", flush=True)
+    return max(files, key=os.path.getsize)
 
 def to_wav(src, folder):
     wav = os.path.join(folder, "audio.wav")
@@ -374,7 +376,7 @@ def process(url):
         return result
 
 async def start(update, context):
-    await update.message.reply_text("ابعت لينك ريلز او تيليجرام للشيخ محمد عبادة، وانا هجيب نفس التلاوة 👌")
+    await update.message.reply_text("ابعت لينك ريلز او تيليجرام او شورتس يوتيوب للشيخ محمد عبادة، وانا هجيب نفس التلاوة 👌")
 
 async def handle(update, context):
     text = update.message.text.strip()
@@ -386,7 +388,7 @@ async def handle(update, context):
             return
     m = re.search(r"https?://\S+", text)
     if not m:
-        await update.message.reply_text("ابعت لينك ريلز او تيليجرام")
+        await update.message.reply_text("ابعت لينك ريلز او تيليجرام او شورتس يوتيوب")
         return
     if not DB_NORM:
         await update.message.reply_text("قاعدة البيانات مش موجودة")
