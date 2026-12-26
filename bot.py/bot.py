@@ -193,6 +193,26 @@ def tg_range(media, out, start, end):
     asyncio.run(run())
     print("Downloaded MB:", round(os.path.getsize(out) / 1000000, 2), flush=True)
 
+def is_faststart(path):
+    try:
+        with open(path, "rb") as f:
+            data = f.read(1048576)
+        pos = 0
+        while pos + 8 <= len(data):
+            size = int.from_bytes(data[pos:pos + 4], "big")
+            box = data[pos + 4:pos + 8]
+            print("Box:", box, size, flush=True)
+            if box == b"moov":
+                return True
+            if box == b"mdat":
+                return False
+            if size < 8:
+                break
+            pos += size
+    except Exception as e:
+        print("Faststart check failed:", e, flush=True)
+    return False
+
 def download_youtube(url, folder, seconds):
     import glob, stat, urllib.request, zipfile
     bun_path = os.path.abspath("bun-linux-x64-baseline/bun")
@@ -320,176 +340,4 @@ def find_match(sets):
         print("full", round(top_score, 4), "second", round(second_score, 4), DB_NORM[top_idx][3], flush=True)
         if top_score >= 0.75:
             close = [idx for idx, s in ranked if s >= top_score - 0.03]
-            chosen = min(close)
-            print("chosen first channel:", chosen, DB_NORM[chosen][3], flush=True)
-            return DB_NORM[chosen][2], DB_NORM[chosen][3], top_score, second_score
-
-    ranked_all = sorted(best.items(), key=lambda x: x[1], reverse=True)
-    ranked = [(idx, s) for idx, s in ranked_all if not DB_NORM[idx][4]]
-    ranked_full = [(idx, s) for idx, s in ranked_all if DB_NORM[idx][4]]
-    if ranked:
-        top_idx, top_score = ranked[0]
-        second_score = ranked[1][1] if len(ranked) > 1 else 0
-        if top_score > 0.55 and top_score - second_score >= 0.03:
-            return DB_NORM[top_idx][2], DB_NORM[top_idx][3], top_score, second_score
-    else:
-        top_score = 0
-
-    print("doubt, voting...", flush=True)
-    windows = []
-    for fps in sets[::2]:
-        if len(fps) <= 6:
-            windows.append((fps, 0))
-        else:
-            starts = list(range(0, len(fps) - 5, 3))
-            if starts[-1] != len(fps) - 6:
-                starts.append(len(fps) - 6)
-            for st in starts:
-                windows.append((fps[st:st + 6], st))
-    points = {}
-    for win, start in windows:
-        ranked_win = [(idx, v) for idx, v in sorted(score_all(win).items(), key=lambda x: x[1][0], reverse=True) if not DB_NORM[idx][4]]
-        for rank, (idx, (s, pos)) in enumerate(ranked_win[:10]):
-            add = (10 - rank) * max(0.0, s - 0.30) ** 2 * 10
-            key = (idx, pos - start)
-            points[key] = points.get(key, 0) + add
-    per_video = {}
-    for (idx, off), p in points.items():
-        per_video[idx] = max(per_video.get(idx, 0), p)
-    vote = sorted(per_video.items(), key=lambda x: x[1], reverse=True)
-    for idx, p in vote[:5]:
-        print("VOTE", round(p, 2), DB_NORM[idx][3], flush=True)
-    if vote:
-        win_idx, win_points = vote[0]
-        second_points = vote[1][1] if len(vote) > 1 else 0
-        ratio = win_points / max(second_points, 0.01)
-        close = [idx for idx, p in vote if p >= win_points / 1.10 and best.get(idx, 0) >= best.get(win_idx, 0) - 0.03]
-        if close:
-            win_idx = min(close)
-        link, title = DB_NORM[win_idx][2], DB_NORM[win_idx][3]
-        full = best.get(win_idx, 0)
-        print("winner", title, "ratio", round(ratio, 3), "full", round(full, 4), flush=True)
-        if full >= 0.75 or (ratio >= 1.20 and full >= 0.35):
-            score = max(full, 0.62 + min(0.30, ratio - 1.20))
-            return link, title, score, score - 0.05
-
-    if ranked_full and ranked_full[0][1] >= 0.75:
-        idx, s = ranked_full[0]
-        print("fallback full mushaf:", DB_NORM[idx][3], round(s, 4), flush=True)
-        return DB_NORM[idx][2], DB_NORM[idx][3], s, s - 0.05
-
-    print("Not in DB", flush=True)
-    return None, "", top_score, top_score
-
-def shown_score(score, second):
-    gap = score - second
-    if score >= 0.55 and gap >= 0.03:
-        return min(99.99, 98 + (score - 0.55) * 4 + gap * 10)
-    return min(96.99, 95 + max(0, score - 0.30) * 6 + max(0, gap) * 10)
-
-def try_match(src, folder):
-    wav = to_wav(src, folder)
-    sets = fp_sets(wav)
-    return find_match(sets)
-
-def process(url):
-    stages = [35, 70, 120, 180]
-    with tempfile.TemporaryDirectory() as folder:
-        result = (None, "", 0, 0)
-        if "t.me/" in url:
-            media, size, duration = tg_info(url)
-            if not duration or duration <= 40:
-                stages = [180]
-            src = os.path.join(folder, "input.mp4")
-            open(src, "wb").close()
-            downloaded = 0
-            for seconds in stages:
-                if duration and seconds >= duration:
-                    target = size
-                elif duration:
-                    target = min(size, int(size * seconds / duration))
-                else:
-                    target = size
-                if target <= downloaded and downloaded > 0:
-                    break
-                t0 = time.time()
-                tg_range(media, src, downloaded, target)
-                downloaded = target
-                print("Stage", seconds, "Time download:", round(time.time() - t0, 1), flush=True)
-                try:
-                    t0 = time.time()
-                    result = try_match(src, folder)
-                    print("Stage", seconds, "Time match:", round(time.time() - t0, 1), flush=True)
-                except Exception as e:
-                    print("Stage", seconds, "failed:", e, flush=True)
-                    if downloaded >= size:
-                        raise
-                    continue
-                if result[0] and result[2] >= 0.75:
-                    print("Confident at", seconds, "sec", flush=True)
-                    return result
-                if downloaded >= size:
-                    break
-                print("Not confident, downloading more...", flush=True)
-            return result
-        else:
-            last_size = 0
-            for seconds in stages:
-                t0 = time.time()
-                src = download_youtube(url, folder, seconds)
-                print("Stage", seconds, "Time download:", round(time.time() - t0, 1), flush=True)
-                size = os.path.getsize(src)
-                t0 = time.time()
-                result = try_match(src, folder)
-                print("Stage", seconds, "Time match:", round(time.time() - t0, 1), flush=True)
-                if result[0] and result[2] >= 0.75:
-                    print("Confident at", seconds, "sec", flush=True)
-                    return result
-                if size == last_size:
-                    break
-                last_size = size
-                print("Not confident, downloading more...", flush=True)
-            return result
-
-async def start(update, context):
-    await update.message.reply_text("ابعت لينك ريلز او تيليجرام او شورتس يوتيوب للشيخ محمد عبادة، وانا هجيب نفس التلاوة 👌")
-
-async def handle(update, context):
-    text = update.message.text.strip()
-    if update.effective_chat.type != "private":
-        mention = "@" + context.bot.username
-        r = update.message.reply_to_message
-        replied = bool(r and r.from_user and r.from_user.id == context.bot.id)
-        if mention.lower() not in text.lower() and not replied:
-            return
-    m = re.search(r"https?://\S+", text)
-    if not m:
-        await update.message.reply_text("ابعت لينك ريلز او تيليجرام او شورتس يوتيوب")
-        return
-    if not DB_NORM:
-        await update.message.reply_text("قاعدة البيانات مش موجودة")
-        return
-    msg = await update.message.reply_text("جاري البحث بالبصمة...")
-    try:
-        link, title, score, second = await asyncio.to_thread(process, m.group(0))
-    except Exception as e:
-        err = str(e)
-        if "Sign in to confirm" in err:
-            err = "يوتيوب طالب تسجيل دخول من السيرفر، ابعت اللينك من تيليجرام او ريلز"
-        await msg.edit_text("مشكلة: " + err[:300])
-        return
-    shown = shown_score(score, second)
-    if link and score > 0.55:
-        await msg.edit_text(f"لقيتها 👌\n{title}\nنسبة التطابق: {shown:.2f}%\n{link}")
-    else:
-        await msg.edit_text("ملقيتهاش، التلاوة دي مش موجودة في قاعدة البيانات")
-
-def main():
-    app = Application.builder().token(TOKEN).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle))
-    print("Bot is running...", flush=True)
-    app.run_polling()
-
-if __name__ == "__main__":
-    main()
+            chosen =
