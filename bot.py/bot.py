@@ -386,70 +386,11 @@ def process(url):
         print("Time match:", round(time.time() - t0, 1), flush=True)
         if best[0] and best[2] >= 0.75:
             return best
-        echo = "highpass=f=90,lowpass=f=7000,afftdn=nf=-30:tn=1,acompressor=threshold=-18dB:ratio=4:attack=5:release=100"
-        tries = [
-            ("echo", echo),
-            ("speed0.95", "atempo=0.95"),
-            ("speed1.05", "atempo=1.05"),
-            ("speed0.90", "atempo=0.90"),
-            ("speed1.10", "atempo=1.10"),
-            ("echo+speed0.95", echo + ",atempo=0.95"),
-            ("echo+speed1.05", echo + ",atempo=1.05"),
-        ]
-        for name, audio_filter in tries:
-            print("Trying", name, flush=True)
-            try:
-                filtered = to_wav(src, folder, name + ".wav", audio_filter)
-                result = find_match(fp_sets(filtered))
-            except Exception as e:
-                print("Try failed:", name, e, flush=True)
-                continue
-            print("Try score:", name, round(result[2], 4), "Best:", round(best[2], 4), flush=True)
-            if result[2] > best[2]:
-                best = result
-            if best[0] and best[2] >= 0.75:
-                return best
-        return best
-
-async def start(update, context):
-    await update.message.reply_text("ابعت لينك ريلز او تيليجرام او شورتس يوتيوب للشيخ محمد عبادة، وانا هجيب نفس التلاوة 👌")
-
-async def handle(update, context):
-    text = update.message.text.strip()
-    if update.effective_chat.type != "private":
-        mention = "@" + context.bot.username
-        r = update.message.reply_to_message
-        replied = bool(r and r.from_user and r.from_user.id == context.bot.id)
-        if mention.lower() not in text.lower() and not replied:
-            return
-    m = re.search(r"https?://\S+", text)
-    if not m:
-        await update.message.reply_text("ابعت لينك ريلز او تيليجرام او شورتس يوتيوب")
-        return
-    if not DB_NORM:
-        await update.message.reply_text("قاعدة البيانات مش موجودة")
-        return
-    msg = await update.message.reply_text("جاري البحث بالبصمة...")
-    try:
-        link, title, score, second = await asyncio.to_thread(process, m.group(0))
-    except Exception as e:
-        err = str(e)
-        if "Sign in to confirm" in err:
-            err = "يوتيوب طالب تسجيل دخول من السيرفر، ابعت اللينك من تيليجرام او ريلز"
-        await msg.edit_text("مشكلة: " + err[:300])
-        return
-    shown = shown_score(score, second)
-    if link and score > 0.55:
-        await msg.edit_text(f"لقيتها 👌\n{title}\nنسبة التطابق: {shown:.2f}%\n{link}")
-    else:
-        await msg.edit_text("ملقيتهاش، التلاوة دي مش موجودة في قاعدة البيانات")
-
-def main():
-    app = Application.builder().token(TOKEN).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle))
-    print("Bot is running...", flush=True)
-    app.run_polling()
-
-if __name__ == "__main__":
-    main()
+        print("Trying echo filter...", flush=True)
+        try:
+            filtered = to_wav(src, folder, "filtered.wav", "highpass=f=90,lowpass=f=7000,afftdn=nf=-30:tn=1,acompressor=threshold=-18dB:ratio=4:attack=5:release=100")
+            result = find_match(fp_sets(filtered))
+        except Exception as e:
+            print("Echo filter failed:", e, flush=True)
+            return best
+        print("Echo filter score:", round(result[2],
