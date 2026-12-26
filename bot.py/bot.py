@@ -35,7 +35,7 @@ with yt_dlp.YoutubeDL(opts) as ydl:
 entries = [e for e in info.get("entries", []) if e and e.get("id")]
 print("فيديوهات القناة:", len(entries), flush=True)
 
-new_entries = [e for e in entries if e["id"] not in existing]
+new_entries = []
 print("الجديد اللي هيتضاف:", len(new_entries), flush=True)
 
 cookies = os.getenv("YT_COOKIES", "").strip()
