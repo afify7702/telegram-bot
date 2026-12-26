@@ -31,6 +31,8 @@ TOKEN = os.getenv("BOT_TOKEN", "حط_التوكن_هنا").strip()
 API_ID = int(os.getenv("API_ID", "0"))
 API_HASH = os.getenv("API_HASH", "").strip()
 TG_SESSION = os.getenv("TG_SESSION", "").strip()
+SESSION_CACHE = {"value": TG_SESSION}
+ENTITY_CACHE = {}
 SR = 22050
 CHUNK = SR * 10
 STEP = SR * 5
@@ -111,13 +113,23 @@ def tg_download(url, out):
     async def run():
         from telethon import TelegramClient
         from telethon.sessions import StringSession
-        client = TelegramClient(StringSession(TG_SESSION or None), API_ID, API_HASH)
+        from telethon.tl.types import InputPeerChannel
+        client = TelegramClient(StringSession(SESSION_CACHE["value"] or None), API_ID, API_HASH)
         await client.connect()
         try:
             if not await client.is_user_authorized():
                 await client.sign_in(bot_token=TOKEN)
-                print("TG_SESSION=" + client.session.save(), flush=True)
-            entity = await client.get_entity(channel)
+                SESSION_CACHE["value"] = client.session.save()
+                print("Session cached", flush=True)
+            if channel in ENTITY_CACHE:
+                entity = ENTITY_CACHE[channel]
+            else:
+                found = await client.get_entity(channel)
+                if hasattr(found, "access_hash"):
+                    entity = InputPeerChannel(found.id, found.access_hash)
+                else:
+                    entity = found
+                ENTITY_CACHE[channel] = entity
             msg = await client.get_messages(entity, ids=msg_id)
             if not msg or not msg.media:
                 raise Exception("ملقيتش فيديو في اللينك")
