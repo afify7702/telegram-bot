@@ -242,9 +242,12 @@ def download(url, folder):
     print("نزل الشورتس تمام", flush=True)
     return max(files, key=os.path.getsize)
 
-def to_wav(src, folder):
-    wav = os.path.join(folder, "audio.wav")
-    cmd = [FFMPEG, "-y", "-v", "error", "-i", src, "-vn", "-t", "180", "-ar", str(SR), "-ac", "1", wav]
+def to_wav(src, folder, name="audio.wav", audio_filter=None):
+    wav = os.path.join(folder, name)
+    cmd = [FFMPEG, "-y", "-v", "error", "-i", src, "-vn", "-t", "180"]
+    if audio_filter:
+        cmd += ["-af", audio_filter]
+    cmd += ["-ar", str(SR), "-ac", "1", wav]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     ok = r.returncode == 0 and os.path.exists(wav) and os.path.getsize(wav) > 10000
     if not ok:
@@ -297,7 +300,7 @@ def score_all(fps):
             old_d = entry[1].astype(np.float32)
             if len(old_d) >= len(new_d):
                 dper = window_scores(old_d, new_d)
-                scores = 0.6 * scores + 0.4 * dper.mean(axis=1)[:len(scores)]
+                scores = 0.5 * scores + 0.5 * dper.mean(axis=1)[:len(scores)]
         pos = int(np.argmax(scores))
         s = float(scores[pos]) - 0.03 * math.log10(max(len(scores), 1))
         out[idx] = (s, pos)
@@ -381,7 +384,17 @@ def process(url):
         t0 = time.time()
         result = find_match(sets)
         print("Time match:", round(time.time() - t0, 1), flush=True)
-        return result
+        if result[0] and result[2] >= 0.75:
+            return result
+        print("Trying echo filter...", flush=True)
+        try:
+            filtered = to_wav(src, folder, "filtered.wav", "highpass=f=90,lowpass=f=7000,afftdn=nf=-30:tn=1,acompressor=threshold=-18dB:ratio=4:attack=5:release=100")
+            result2 = find_match(fp_sets(filtered))
+        except Exception as e:
+            print("Echo filter failed:", e, flush=True)
+            return result
+        print("Echo filter score:", round(result2[2], 4), "Original:", round(result[2], 4), flush=True)
+        return result2 if result2[2] > result[2] else result
 
 async def start(update, context):
     await update.message.reply_text("ابعت لينك ريلز او تيليجرام او شورتس يوتيوب للشيخ محمد عبادة، وانا هجيب نفس التلاوة 👌")
