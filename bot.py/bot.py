@@ -2,13 +2,12 @@ import os
 import re
 import gc
 import json
-import html
+import time
 import math
 import shutil
 import asyncio
 import tempfile
 import subprocess
-import urllib.request
 
 import yt_dlp
 import numpy as np
@@ -87,8 +86,10 @@ DB_NORM = []
 for item in DB:
     fps = item.get("fingerprints")
     if fps:
+        arr = norm(fps)
         DB_NORM.append((
-            norm(fps).astype(np.float16),
+            arr.astype(np.float16),
+            diff_norm(arr).astype(np.float16),
             item["youtube_link"],
             item.get("title", ""),
         ))
@@ -114,14 +115,8 @@ def tg_download(url, out):
         try:
             if not await client.is_user_authorized():
                 await client.sign_in(bot_token=TOKEN)
-            me = await client.get_me()
-            print("Bot:", me.id, me.username, flush=True)
             entity = await client.get_entity(channel)
-            print("Entity:", entity.id, type(entity).__name__, flush=True)
             msg = await client.get_messages(entity, ids=msg_id)
-            print("Msg:", msg, flush=True)
-            if msg:
-                print("Media:", type(msg.media).__name__ if msg.media else None, flush=True)
             if not msg or not msg.media:
                 raise Exception("ملقيتش فيديو في اللينك")
             path = await client.download_media(msg, file=out)
@@ -177,7 +172,7 @@ def fp_sets(wav):
     if len(y) < SR * 3:
         raise Exception("الصوت قصير اوي")
     sets = []
-    for offset in [i * 0.5 for i in range(10)]:
+    for offset in [0, 0.5, 1.0, 1.5, 2.0]:
         pos = int(offset * SR)
         fps = []
         while pos + CHUNK <= len(y) and len(fps) < 80:
@@ -194,29 +189,30 @@ def fp_sets(wav):
         sets.append(fps)
     return sets
 
+def window_scores(old, new):
+    size = len(old) - len(new) + 1
+    windows = np.lib.stride_tricks.sliding_window_view(old, (len(new), old.shape[1]))[:, 0]
+    return np.einsum("snd,nd->sn", windows, new, optimize=True)
+
 def score_all(fps):
     new = norm(fps)
     new_d = diff_norm(new)
     out = {}
+    keep = max(1, int(len(new) * 0.7))
     for idx, entry in enumerate(DB_NORM):
         old = entry[0].astype(np.float32)
         if len(old) < len(new):
             continue
-        size = len(old) - len(new) + 1
-        per = np.zeros((size, len(new)), dtype=np.float32)
-        for k in range(len(new)):
-            per[:, k] = old[k:k + size] @ new[k]
-        keep = max(1, int(len(new) * 0.7))
+        per = window_scores(old, new)
         per.sort(axis=1)
         scores = per[:, -keep:].mean(axis=1)
         if len(new_d) > 0:
-            old_d = diff_norm(old)
-            dsc = np.zeros(size, dtype=np.float32)
-            for k in range(len(new_d)):
-                dsc += old_d[k:k + size] @ new_d[k]
-            scores = 0.6 * scores + 0.4 * (dsc / len(new_d))
+            old_d = entry[1].astype(np.float32)
+            if len(old_d) >= len(new_d):
+                dper = window_scores(old_d, new_d)
+                scores = 0.6 * scores + 0.4 * dper.mean(axis=1)[:len(scores)]
         pos = int(np.argmax(scores))
-        s = float(scores[pos]) - 0.03 * math.log10(max(size, 1))
+        s = float(scores[pos]) - 0.03 * math.log10(max(len(scores), 1))
         out[idx] = (s, pos)
     return out
 
@@ -231,9 +227,9 @@ def find_match(sets):
         return None, "", 0, 0
     top_idx, top_score = ranked[0]
     second_score = ranked[1][1] if len(ranked) > 1 else 0
-    print("full", round(top_score, 4), "second", round(second_score, 4), DB_NORM[top_idx][2], flush=True)
+    print("full", round(top_score, 4), "second", round(second_score, 4), DB_NORM[top_idx][3], flush=True)
     if top_score > 0.55 and top_score - second_score >= 0.03:
-        return DB_NORM[top_idx][1], DB_NORM[top_idx][2], top_score, second_score
+        return DB_NORM[top_idx][2], DB_NORM[top_idx][3], top_score, second_score
     print("doubt, voting...", flush=True)
     windows = []
     for fps in sets[::2]:
@@ -257,13 +253,13 @@ def find_match(sets):
         per_video[idx] = max(per_video.get(idx, 0), p)
     vote = sorted(per_video.items(), key=lambda x: x[1], reverse=True)
     for idx, p in vote[:5]:
-        print("VOTE", round(p, 2), DB_NORM[idx][2], flush=True)
+        print("VOTE", round(p, 2), DB_NORM[idx][3], flush=True)
     if not vote:
         return None, "", 0, 0
     win_idx, win_points = vote[0]
     second_points = vote[1][1] if len(vote) > 1 else 0
     ratio = win_points / max(second_points, 0.01)
-    link, title = DB_NORM[win_idx][1], DB_NORM[win_idx][2]
+    link, title = DB_NORM[win_idx][2], DB_NORM[win_idx][3]
     full = best.get(win_idx, 0)
     print("winner", title, "ratio", round(ratio, 3), "full", round(full, 4), flush=True)
     if ratio >= 1.20:
@@ -279,9 +275,17 @@ def shown_score(score, second):
 
 def process(url):
     with tempfile.TemporaryDirectory() as folder:
+        t0 = time.time()
         src = download(url, folder)
+        print("Time download:", round(time.time() - t0, 1), flush=True)
+        t0 = time.time()
         wav = to_wav(src, folder)
-        return find_match(fp_sets(wav))
+        sets = fp_sets(wav)
+        print("Time fingerprint:", round(time.time() - t0, 1), flush=True)
+        t0 = time.time()
+        result = find_match(sets)
+        print("Time match:", round(time.time() - t0, 1), flush=True)
+        return result
 
 async def start(update, context):
     await update.message.reply_text("ابعت لينك ريلز او تيليجرام للشيخ محمد عبادة، وانا هجيب نفس التلاوة 👌")
