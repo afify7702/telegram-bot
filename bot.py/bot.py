@@ -135,18 +135,53 @@ def tg_download(url, out):
                 raise Exception("ملقيتش فيديو في اللينك")
             total = msg.file.size if msg.file else 0
             print("Size MB:", round(total / 1000000, 1), flush=True)
-            limit = 8000000
-            got = 0
-            with open(out, "wb") as f:
-                async for chunk in client.iter_download(msg.media, request_size=524288):
-                    f.write(chunk)
-                    got += len(chunk)
-                    if got >= limit:
-                        break
-            print("Downloaded MB:", round(got / 1000000, 1), flush=True)
-            return out
+            media = msg.media
         finally:
             await client.disconnect()
+
+        req = 524288
+        parts = 4 if total > 8000000 else 1
+        part_size = math.ceil(total / parts / req) * req
+        ranges = []
+        start = 0
+        while start < total:
+            ranges.append((start, min(total, start + part_size)))
+            start += part_size
+        print("Parts:", len(ranges), flush=True)
+
+        async def download_part(index, start, end):
+            from telethon import TelegramClient
+            from telethon.sessions import StringSession
+            c = TelegramClient(StringSession(SESSION_CACHE["value"]), API_ID, API_HASH)
+            await c.connect()
+            try:
+                if not await c.is_user_authorized():
+                    await c.sign_in(bot_token=TOKEN)
+                part_path = out + ".part" + str(index)
+                need = end - start
+                got = 0
+                with open(part_path, "wb") as f:
+                    async for chunk in c.iter_download(media, offset=start, request_size=req):
+                        if got + len(chunk) > need:
+                            chunk = chunk[:need - got]
+                        f.write(chunk)
+                        got += len(chunk)
+                        if got >= need:
+                            break
+                return part_path
+            finally:
+                await c.disconnect()
+
+        part_paths = await asyncio.gather(*[
+            download_part(i, s, e) for i, (s, e) in enumerate(ranges)
+        ])
+        with open(out, "wb") as dst:
+            for part_path in part_paths:
+                with open(part_path, "rb") as src:
+                    shutil.copyfileobj(src, dst)
+                os.remove(part_path)
+        print("Downloaded MB:", round(os.path.getsize(out) / 1000000, 1), flush=True)
+        return out
 
     path = asyncio.run(run())
     if not path or not os.path.exists(out):
