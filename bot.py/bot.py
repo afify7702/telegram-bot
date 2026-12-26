@@ -30,6 +30,7 @@ except Exception:
 TOKEN = os.getenv("BOT_TOKEN", "حط_التوكن_هنا").strip()
 API_ID = int(os.getenv("API_ID", "0"))
 API_HASH = os.getenv("API_HASH", "").strip()
+TG_SESSION = os.getenv("TG_SESSION", "").strip()
 SR = 22050
 CHUNK = SR * 10
 STEP = SR * 5
@@ -110,16 +111,17 @@ def tg_download(url, out):
     async def run():
         from telethon import TelegramClient
         from telethon.sessions import StringSession
-        client = TelegramClient(StringSession(), API_ID, API_HASH)
+        client = TelegramClient(StringSession(TG_SESSION or None), API_ID, API_HASH)
         await client.connect()
         try:
             if not await client.is_user_authorized():
                 await client.sign_in(bot_token=TOKEN)
+                print("TG_SESSION=" + client.session.save(), flush=True)
             entity = await client.get_entity(channel)
             msg = await client.get_messages(entity, ids=msg_id)
             if not msg or not msg.media:
                 raise Exception("ملقيتش فيديو في اللينك")
-            path = await client.download_media(msg, file=out)
+            path = await client.download_media(msg, file=out, part_size_kb=1024)
             print("Downloaded:", path, flush=True)
             return path
         finally:
@@ -158,7 +160,7 @@ def download(url, folder):
 
 def to_wav(src, folder):
     wav = os.path.join(folder, "audio.wav")
-    cmd = [FFMPEG, "-y", "-v", "error", "-i", src, "-vn", "-ar", str(SR), "-ac", "1", wav]
+    cmd = [FFMPEG, "-y", "-v", "error", "-i", src, "-vn", "-t", "180", "-ar", str(SR), "-ac", "1", wav]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     ok = r.returncode == 0 and os.path.exists(wav) and os.path.getsize(wav) > 10000
     if not ok:
@@ -171,26 +173,26 @@ def fp_sets(wav):
     y, _ = librosa.load(wav, sr=SR, mono=True)
     if len(y) < SR * 3:
         raise Exception("الصوت قصير اوي")
+    mfcc = librosa.feature.mfcc(y=y, sr=SR)
+    hop = 512
+    chunk_frames = int(10 * SR / hop)
+    step_frames = int(5 * SR / hop)
+    csum = np.zeros((mfcc.shape[0], mfcc.shape[1] + 1), dtype=np.float64)
+    np.cumsum(mfcc, axis=1, out=csum[:, 1:])
     sets = []
     for offset in [0, 0.5, 1.0, 1.5, 2.0]:
-        pos = int(offset * SR)
+        pos = int(offset * SR / hop)
         fps = []
-        while pos + CHUNK <= len(y) and len(fps) < 80:
-            seg = y[pos:pos + CHUNK]
-            mfcc = librosa.feature.mfcc(y=seg, sr=SR)
-            fps.append(np.mean(mfcc, axis=1))
-            pos += STEP
+        while pos + chunk_frames <= mfcc.shape[1] and len(fps) < 80:
+            seg_mean = (csum[:, pos + chunk_frames] - csum[:, pos]) / chunk_frames
+            fps.append(seg_mean)
+            pos += step_frames
         if not fps:
-            seg = np.zeros(CHUNK, dtype=np.float32)
-            piece = y[pos:pos + CHUNK]
-            seg[:len(piece)] = piece
-            mfcc = librosa.feature.mfcc(y=seg, sr=SR)
             fps.append(np.mean(mfcc, axis=1))
         sets.append(fps)
     return sets
 
 def window_scores(old, new):
-    size = len(old) - len(new) + 1
     windows = np.lib.stride_tricks.sliding_window_view(old, (len(new), old.shape[1]))[:, 0]
     return np.einsum("snd,nd->sn", windows, new, optimize=True)
 
