@@ -8,8 +8,7 @@ for k in list(os.environ):
         del os.environ[k]
 
 CHANNEL_URLS = [
-    "https://www.youtube.com/@mohoobada/videos",
-    "https://www.youtube.com/@telawaatmoobada/videos",
+    "https://www.youtube.com/@shiekh_muhammad_obada/videos",
 ]
 BUN_PATH = os.path.abspath("bun-linux-x64-baseline/bun")
 
@@ -39,7 +38,7 @@ OPTS = {'js_runtimes': {'bun': {'path': BUN_PATH}}, 'ffmpeg_location': FFMPEG}
 if os.path.exists("cookies.txt"):
     OPTS["cookiefile"] = "cookies.txt"
 
-print("بجيب كل فيديوهات القناتين...")
+print("بجيب كل فيديوهات القناة التالتة...")
 videos = []
 seen_ids = set()
 for channel_url in CHANNEL_URLS:
@@ -50,7 +49,7 @@ for channel_url in CHANNEL_URLS:
     videos += new_entries
     print(f"{channel_url} : لقيت {len(entries)} فيديو")
 
-print(f"المجموع {len(videos)} فيديو من القناتين")
+print(f"المجموع {len(videos)} فيديو من القناة التالتة")
 
 db = []
 if os.path.exists("fingerprints.json"):
