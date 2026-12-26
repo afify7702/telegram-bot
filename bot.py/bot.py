@@ -309,19 +309,24 @@ def find_match(sets):
         for idx, (s, pos) in score_all(fps).items():
             if idx not in best or s > best[idx]:
                 best[idx] = s
+        ranked = sorted(best.items(), key=lambda x: x[1], reverse=True)
+        top_idx, top_score = ranked[0]
+        second_score = ranked[1][1] if len(ranked) > 1 else 0
+        print("full", round(top_score, 4), "second", round(second_score, 4), DB_NORM[top_idx][3], flush=True)
+        if top_score >= 0.75:
+            close = [idx for idx, s in ranked if s >= top_score - 0.03]
+            chosen = min(close)
+            print("chosen first channel:", chosen, DB_NORM[chosen][3], flush=True)
+            return DB_NORM[chosen][2], DB_NORM[chosen][3], top_score, second_score
+
     ranked = sorted(best.items(), key=lambda x: x[1], reverse=True)
     if not ranked:
         return None, "", 0, 0
     top_idx, top_score = ranked[0]
     second_score = ranked[1][1] if len(ranked) > 1 else 0
-    print("full", round(top_score, 4), "second", round(second_score, 4), DB_NORM[top_idx][3], flush=True)
-    if top_score >= 0.75:
-        close = [idx for idx, s in ranked if s >= top_score - 0.03]
-        chosen = min(close)
-        print("chosen first channel:", chosen, DB_NORM[chosen][3], flush=True)
-        return DB_NORM[chosen][2], DB_NORM[chosen][3], top_score, second_score
     if top_score > 0.55 and top_score - second_score >= 0.03:
         return DB_NORM[top_idx][2], DB_NORM[top_idx][3], top_score, second_score
+
     print("doubt, voting...", flush=True)
     windows = []
     for fps in sets[::2]:
