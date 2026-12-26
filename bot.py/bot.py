@@ -140,7 +140,7 @@ def tg_download(url, out):
             await client.disconnect()
 
         req = 524288
-        parts = 4 if total > 8000000 else 1
+        parts = 8 if total > 8000000 else 1
         part_size = math.ceil(total / parts / req) * req
         ranges = []
         start = 0
@@ -321,10 +321,11 @@ def find_match(sets):
     link, title = DB_NORM[win_idx][2], DB_NORM[win_idx][3]
     full = best.get(win_idx, 0)
     print("winner", title, "ratio", round(ratio, 3), "full", round(full, 4), flush=True)
-    if ratio >= 1.20:
+    if ratio >= 1.20 and full >= 0.35:
         score = 0.62 + min(0.30, ratio - 1.20)
         return link, title, score, score - 0.05
-    return link, title, full, full
+    print("Not in DB", flush=True)
+    return None, "", full, full
 
 def shown_score(score, second):
     gap = score - second
@@ -374,7 +375,7 @@ async def handle(update, context):
     if link and score > 0.55:
         await msg.edit_text(f"لقيتها 👌\n{title}\nنسبة التطابق: {shown:.2f}%\n{link}")
     else:
-        await msg.edit_text(f"ملقيتش نفس التلاوة. اقرب حاجة {shown:.2f}%")
+        await msg.edit_text("ملقيتهاش، التلاوة دي مش موجودة في قاعدة البيانات")
 
 def main():
     app = Application.builder().token(TOKEN).build()
