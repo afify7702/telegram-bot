@@ -177,8 +177,8 @@ def tg_download(url, out):
         ])
         with open(out, "wb") as dst:
             for part_path in part_paths:
-                with open(part_path, "rb") as f:
-                    shutil.copyfileobj(f, dst)
+                with open(part_path, "rb") as src:
+                    shutil.copyfileobj(src, dst)
                 os.remove(part_path)
         print("Downloaded MB:", round(os.path.getsize(out) / 1000000, 1), flush=True)
         return out
@@ -242,12 +242,9 @@ def download(url, folder):
     print("نزل الشورتس تمام", flush=True)
     return max(files, key=os.path.getsize)
 
-def to_wav(src, folder, name="audio.wav", audio_filter=None):
-    wav = os.path.join(folder, name)
-    cmd = [FFMPEG, "-y", "-v", "error", "-i", src, "-vn", "-t", "180"]
-    if audio_filter:
-        cmd += ["-af", audio_filter]
-    cmd += ["-ar", str(SR), "-ac", "1", wav]
+def to_wav(src, folder):
+    wav = os.path.join(folder, "audio.wav")
+    cmd = [FFMPEG, "-y", "-v", "error", "-i", src, "-vn", "-t", "180", "-ar", str(SR), "-ac", "1", wav]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     ok = r.returncode == 0 and os.path.exists(wav) and os.path.getsize(wav) > 10000
     if not ok:
@@ -300,7 +297,7 @@ def score_all(fps):
             old_d = entry[1].astype(np.float32)
             if len(old_d) >= len(new_d):
                 dper = window_scores(old_d, new_d)
-                scores = 0.5 * scores + 0.5 * dper.mean(axis=1)[:len(scores)]
+                scores = 0.6 * scores + 0.4 * dper.mean(axis=1)[:len(scores)]
         pos = int(np.argmax(scores))
         s = float(scores[pos]) - 0.03 * math.log10(max(len(scores), 1))
         out[idx] = (s, pos)
@@ -382,15 +379,49 @@ def process(url):
         sets = fp_sets(wav)
         print("Time fingerprint:", round(time.time() - t0, 1), flush=True)
         t0 = time.time()
-        best = find_match(sets)
+        result = find_match(sets)
         print("Time match:", round(time.time() - t0, 1), flush=True)
-        if best[0] and best[2] >= 0.75:
-            return best
-        print("Trying echo filter...", flush=True)
-        try:
-            filtered = to_wav(src, folder, "filtered.wav", "highpass=f=90,lowpass=f=7000,afftdn=nf=-30:tn=1,acompressor=threshold=-18dB:ratio=4:attack=5:release=100")
-            result = find_match(fp_sets(filtered))
-        except Exception as e:
-            print("Echo filter failed:", e, flush=True)
-            return best
-        print("Echo filter score:", round(result[2],
+        return result
+
+async def start(update, context):
+    await update.message.reply_text("ابعت لينك ريلز او تيليجرام او شورتس يوتيوب للشيخ محمد عبادة، وانا هجيب نفس التلاوة 👌")
+
+async def handle(update, context):
+    text = update.message.text.strip()
+    if update.effective_chat.type != "private":
+        mention = "@" + context.bot.username
+        r = update.message.reply_to_message
+        replied = bool(r and r.from_user and r.from_user.id == context.bot.id)
+        if mention.lower() not in text.lower() and not replied:
+            return
+    m = re.search(r"https?://\S+", text)
+    if not m:
+        await update.message.reply_text("ابعت لينك ريلز او تيليجرام او شورتس يوتيوب")
+        return
+    if not DB_NORM:
+        await update.message.reply_text("قاعدة البيانات مش موجودة")
+        return
+    msg = await update.message.reply_text("جاري البحث بالبصمة...")
+    try:
+        link, title, score, second = await asyncio.to_thread(process, m.group(0))
+    except Exception as e:
+        err = str(e)
+        if "Sign in to confirm" in err:
+            err = "يوتيوب طالب تسجيل دخول من السيرفر، ابعت اللينك من تيليجرام او ريلز"
+        await msg.edit_text("مشكلة: " + err[:300])
+        return
+    shown = shown_score(score, second)
+    if link and score > 0.55:
+        await msg.edit_text(f"لقيتها 👌\n{title}\nنسبة التطابق: {shown:.2f}%\n{link}")
+    else:
+        await msg.edit_text("ملقيتهاش، التلاوة دي مش موجودة في قاعدة البيانات")
+
+def main():
+    app = Application.builder().token(TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle))
+    print("Bot is running...", flush=True)
+    app.run_polling()
+
+if __name__ == "__main__":
+    main()
