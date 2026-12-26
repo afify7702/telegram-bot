@@ -121,7 +121,7 @@ def tg_download(url, out):
             msg = await client.get_messages(entity, ids=msg_id)
             if not msg or not msg.media:
                 raise Exception("ملقيتش فيديو في اللينك")
-            path = await client.download_media(msg, file=out, part_size_kb=1024)
+            path = await client.download_media(msg, file=out)
             print("Downloaded:", path, flush=True)
             return path
         finally:
