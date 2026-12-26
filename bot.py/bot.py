@@ -177,8 +177,8 @@ def tg_download(url, out):
         ])
         with open(out, "wb") as dst:
             for part_path in part_paths:
-                with open(part_path, "rb") as src:
-                    shutil.copyfileobj(src, dst)
+                with open(part_path, "rb") as f:
+                    shutil.copyfileobj(f, dst)
                 os.remove(part_path)
         print("Downloaded MB:", round(os.path.getsize(out) / 1000000, 1), flush=True)
         return out
@@ -382,19 +382,34 @@ def process(url):
         sets = fp_sets(wav)
         print("Time fingerprint:", round(time.time() - t0, 1), flush=True)
         t0 = time.time()
-        result = find_match(sets)
+        best = find_match(sets)
         print("Time match:", round(time.time() - t0, 1), flush=True)
-        if result[0] and result[2] >= 0.75:
-            return result
-        print("Trying echo filter...", flush=True)
-        try:
-            filtered = to_wav(src, folder, "filtered.wav", "highpass=f=90,lowpass=f=7000,afftdn=nf=-30:tn=1,acompressor=threshold=-18dB:ratio=4:attack=5:release=100")
-            result2 = find_match(fp_sets(filtered))
-        except Exception as e:
-            print("Echo filter failed:", e, flush=True)
-            return result
-        print("Echo filter score:", round(result2[2], 4), "Original:", round(result[2], 4), flush=True)
-        return result2 if result2[2] > result[2] else result
+        if best[0] and best[2] >= 0.75:
+            return best
+        echo = "highpass=f=90,lowpass=f=7000,afftdn=nf=-30:tn=1,acompressor=threshold=-18dB:ratio=4:attack=5:release=100"
+        tries = [
+            ("echo", echo),
+            ("speed0.95", "atempo=0.95"),
+            ("speed1.05", "atempo=1.05"),
+            ("speed0.90", "atempo=0.90"),
+            ("speed1.10", "atempo=1.10"),
+            ("echo+speed0.95", echo + ",atempo=0.95"),
+            ("echo+speed1.05", echo + ",atempo=1.05"),
+        ]
+        for name, audio_filter in tries:
+            print("Trying", name, flush=True)
+            try:
+                filtered = to_wav(src, folder, name + ".wav", audio_filter)
+                result = find_match(fp_sets(filtered))
+            except Exception as e:
+                print("Try failed:", name, e, flush=True)
+                continue
+            print("Try score:", name, round(result[2], 4), "Best:", round(best[2], 4), flush=True)
+            if result[2] > best[2]:
+                best = result
+            if best[0] and best[2] >= 0.75:
+                return best
+        return best
 
 async def start(update, context):
     await update.message.reply_text("ابعت لينك ريلز او تيليجرام او شورتس يوتيوب للشيخ محمد عبادة، وانا هجيب نفس التلاوة 👌")
