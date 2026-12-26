@@ -89,12 +89,15 @@ DB_NORM = []
 for item in DB:
     fps = item.get("fingerprints")
     if fps:
+        title = item.get("title", "")
+        is_full = "القرآن الكريم كامل" in title or "full version" in title.lower()
         arr = norm(fps)
         DB_NORM.append((
             arr.astype(np.float16),
             diff_norm(arr).astype(np.float16),
             item["youtube_link"],
-            item.get("title", ""),
+            title,
+            is_full,
         ))
 del DB
 gc.collect()
@@ -309,7 +312,10 @@ def find_match(sets):
         for idx, (s, pos) in score_all(fps).items():
             if idx not in best or s > best[idx]:
                 best[idx] = s
-        ranked = sorted(best.items(), key=lambda x: x[1], reverse=True)
+        ranked_all = sorted(best.items(), key=lambda x: x[1], reverse=True)
+        ranked = [(idx, s) for idx, s in ranked_all if not DB_NORM[idx][4]]
+        if not ranked:
+            continue
         top_idx, top_score = ranked[0]
         second_score = ranked[1][1] if len(ranked) > 1 else 0
         print("full", round(top_score, 4), "second", round(second_score, 4), DB_NORM[top_idx][3], flush=True)
@@ -319,13 +325,16 @@ def find_match(sets):
             print("chosen first channel:", chosen, DB_NORM[chosen][3], flush=True)
             return DB_NORM[chosen][2], DB_NORM[chosen][3], top_score, second_score
 
-    ranked = sorted(best.items(), key=lambda x: x[1], reverse=True)
-    if not ranked:
-        return None, "", 0, 0
-    top_idx, top_score = ranked[0]
-    second_score = ranked[1][1] if len(ranked) > 1 else 0
-    if top_score > 0.55 and top_score - second_score >= 0.03:
-        return DB_NORM[top_idx][2], DB_NORM[top_idx][3], top_score, second_score
+    ranked_all = sorted(best.items(), key=lambda x: x[1], reverse=True)
+    ranked = [(idx, s) for idx, s in ranked_all if not DB_NORM[idx][4]]
+    ranked_full = [(idx, s) for idx, s in ranked_all if DB_NORM[idx][4]]
+    if ranked:
+        top_idx, top_score = ranked[0]
+        second_score = ranked[1][1] if len(ranked) > 1 else 0
+        if top_score > 0.55 and top_score - second_score >= 0.03:
+            return DB_NORM[top_idx][2], DB_NORM[top_idx][3], top_score, second_score
+    else:
+        top_score = 0
 
     print("doubt, voting...", flush=True)
     windows = []
@@ -340,7 +349,7 @@ def find_match(sets):
                 windows.append((fps[st:st + 6], st))
     points = {}
     for win, start in windows:
-        ranked_win = sorted(score_all(win).items(), key=lambda x: x[1][0], reverse=True)
+        ranked_win = [(idx, v) for idx, v in sorted(score_all(win).items(), key=lambda x: x[1][0], reverse=True) if not DB_NORM[idx][4]]
         for rank, (idx, (s, pos)) in enumerate(ranked_win[:10]):
             add = (10 - rank) * max(0.0, s - 0.30) ** 2 * 10
             key = (idx, pos - start)
@@ -351,22 +360,27 @@ def find_match(sets):
     vote = sorted(per_video.items(), key=lambda x: x[1], reverse=True)
     for idx, p in vote[:5]:
         print("VOTE", round(p, 2), DB_NORM[idx][3], flush=True)
-    if not vote:
-        return None, "", 0, 0
-    win_idx, win_points = vote[0]
-    second_points = vote[1][1] if len(vote) > 1 else 0
-    ratio = win_points / max(second_points, 0.01)
-    close = [idx for idx, p in vote if p >= win_points / 1.10 and best.get(idx, 0) >= best.get(win_idx, 0) - 0.03]
-    if close:
-        win_idx = min(close)
-    link, title = DB_NORM[win_idx][2], DB_NORM[win_idx][3]
-    full = best.get(win_idx, 0)
-    print("winner", title, "ratio", round(ratio, 3), "full", round(full, 4), flush=True)
-    if full >= 0.75 or (ratio >= 1.20 and full >= 0.35):
-        score = max(full, 0.62 + min(0.30, ratio - 1.20))
-        return link, title, score, score - 0.05
+    if vote:
+        win_idx, win_points = vote[0]
+        second_points = vote[1][1] if len(vote) > 1 else 0
+        ratio = win_points / max(second_points, 0.01)
+        close = [idx for idx, p in vote if p >= win_points / 1.10 and best.get(idx, 0) >= best.get(win_idx, 0) - 0.03]
+        if close:
+            win_idx = min(close)
+        link, title = DB_NORM[win_idx][2], DB_NORM[win_idx][3]
+        full = best.get(win_idx, 0)
+        print("winner", title, "ratio", round(ratio, 3), "full", round(full, 4), flush=True)
+        if full >= 0.75 or (ratio >= 1.20 and full >= 0.35):
+            score = max(full, 0.62 + min(0.30, ratio - 1.20))
+            return link, title, score, score - 0.05
+
+    if ranked_full and ranked_full[0][1] >= 0.75:
+        idx, s = ranked_full[0]
+        print("fallback full mushaf:", DB_NORM[idx][3], round(s, 4), flush=True)
+        return DB_NORM[idx][2], DB_NORM[idx][3], s, s - 0.05
+
     print("Not in DB", flush=True)
-    return None, "", full, full
+    return None, "", top_score, top_score
 
 def shown_score(score, second):
     gap = score - second
