@@ -7,6 +7,7 @@ import math
 import shutil
 import asyncio
 import tempfile
+import threading
 import subprocess
 import yt_dlp
 import numpy as np
@@ -23,8 +24,16 @@ except Exception:
 TOKEN = os.getenv("BOT_TOKEN", "حط_التوكن_هنا").strip()
 API_ID = int(os.getenv("API_ID", "0"))
 API_HASH = os.getenv("API_HASH", "").strip()
+TG_SESSION = os.getenv("TG_SESSION", "").strip()
 ENTITY_CACHE = {}
 SR = 22050
+TG_LOOP = None
+TG_CLIENT = None
+try:
+    with open("cache.json", encoding="utf-8") as f:
+        CACHE = json.load(f)
+except Exception:
+    CACHE = {}
 
 try:
     with open("fingerprints.json", encoding="utf-8") as f:
@@ -86,7 +95,6 @@ def is_faststart(path):
         while pos + 8 <= len(data):
             size = int.from_bytes(data[pos:pos + 4], "big")
             box = data[pos + 4:pos + 8]
-            print("Box:", box, size, flush=True)
             if box == b"moov":
                 return True
             if box == b"mdat":
@@ -94,13 +102,34 @@ def is_faststart(path):
             if size < 8:
                 break
             pos += size
-    except Exception as e:
-        print("Faststart check failed:", e, flush=True)
+    except Exception:
+        pass
     return False
 
-async def tg_process(url, folder):
+async def get_client():
+    global TG_CLIENT
+    if TG_CLIENT is not None and TG_CLIENT.is_connected():
+        return TG_CLIENT
     from telethon import TelegramClient
     from telethon.sessions import StringSession
+    session = TG_SESSION
+    if not session:
+        try:
+            with open("session.txt", encoding="utf-8") as f:
+                session = f.read().strip()
+        except Exception:
+            session = ""
+    TG_CLIENT = TelegramClient(StringSession(session or None), API_ID, API_HASH)
+    await TG_CLIENT.connect()
+    if not await TG_CLIENT.is_user_authorized():
+        await TG_CLIENT.sign_in(bot_token=TOKEN)
+        print("New session", flush=True)
+    with open("session.txt", "w", encoding="utf-8") as f:
+        f.write(TG_CLIENT.session.save())
+    print("Telegram client ready", flush=True)
+    return TG_CLIENT
+
+async def tg_process(url, folder):
     from telethon.tl.types import InputPeerChannel
     m = re.search(r"t\.me/([A-Za-z0-9_]+)/(\d+)", url)
     if not m:
@@ -110,92 +139,91 @@ async def tg_process(url, folder):
     channel, msg_id = m.group(1), int(m.group(2))
     print("Telegram:", channel, msg_id, flush=True)
     t0 = time.time()
-    clients = [TelegramClient(StringSession(), API_ID, API_HASH) for _ in range(8)]
-    async def auth(c):
-        await c.connect()
-        if not await c.is_user_authorized():
-            await c.sign_in(bot_token=TOKEN)
-    await asyncio.gather(*[auth(c) for c in clients])
-    print("Connect time:", round(time.time() - t0, 2), flush=True)
-    try:
-        if channel in ENTITY_CACHE:
-            entity = ENTITY_CACHE[channel]
-        else:
-            found = await clients[0].get_entity(channel)
-            entity = InputPeerChannel(found.id, found.access_hash) if hasattr(found, "access_hash") else found
-            ENTITY_CACHE[channel] = entity
-        msg = await clients[0].get_messages(entity, ids=msg_id)
-        if not msg or not msg.media:
-            raise Exception("ملقيتش فيديو في اللينك")
-        media = msg.media
-        size = msg.file.size if msg.file else 0
-        duration = msg.file.duration if msg.file else 0
-        print("Size MB:", round(size / 1000000, 1), "Duration:", duration, flush=True)
-        src = os.path.join(folder, "input.mp4")
-        open(src, "wb").close()
+    client = await get_client()
+    if channel in ENTITY_CACHE:
+        entity = ENTITY_CACHE[channel]
+    else:
+        found = await client.get_entity(channel)
+        entity = InputPeerChannel(found.id, found.access_hash) if hasattr(found, "access_hash") else found
+        ENTITY_CACHE[channel] = entity
+    msg = await client.get_messages(entity, ids=msg_id)
+    if not msg or not msg.media:
+        raise Exception("ملقيتش فيديو في اللينك")
+    media = msg.media
+    size = msg.file.size if msg.file else 0
+    duration = msg.file.duration if msg.file else 0
+    print("Size MB:", round(size / 1000000, 1), "Duration:", duration, flush=True)
+    src = os.path.join(folder, "input.mp4")
+    open(src, "wb").close()
 
-        async def download_range(start, end):
-            if end <= start:
-                return
-            req = 524288
-            total = end - start
-            parts = 8 if total > 500000 else 1
-            part_size = math.ceil(total / parts / req) * req
-            ranges, s = [], start
-            while s < end:
-                ranges.append((s, min(end, s + part_size)))
-                s += part_size
-            print("Range MB:", round(total / 1000000, 2), "Parts:", len(ranges), flush=True)
-            async def part(index, s, e):
-                path = src + ".part" + str(index)
-                need, got = e - s, 0
-                with open(path, "wb") as f:
-                    async for chunk in clients[index].iter_download(media, offset=s, request_size=req):
-                        if got + len(chunk) > need:
-                            chunk = chunk[:need - got]
-                        f.write(chunk)
-                        got += len(chunk)
-                        if got >= need:
-                            break
-                return path
-            paths = await asyncio.gather(*[part(i, s, e) for i, (s, e) in enumerate(ranges)])
-            with open(src, "ab") as dst:
-                for path in paths:
-                    with open(path, "rb") as f:
-                        shutil.copyfileobj(f, dst)
-                    os.remove(path)
+    async def download_range(start, end):
+        if end <= start:
+            return
+        req = 1048576
+        total = end - start
+        parts = 16 if total > 500000 else 1
+        part_size = math.ceil(total / parts / req) * req
+        ranges, s = [], start
+        while s < end:
+            ranges.append((s, min(end, s + part_size)))
+            s += part_size
+        print("Range MB:", round(total / 1000000, 2), "Parts:", len(ranges), flush=True)
+        async def part(index, s, e):
+            path = src + ".part" + str(index)
+            need, got = e - s, 0
+            with open(path, "wb") as f:
+                async for chunk in client.iter_download(media, offset=s, request_size=req):
+                    if got + len(chunk) > need:
+                        chunk = chunk[:need - got]
+                    f.write(chunk)
+                    got += len(chunk)
+                    if got >= need:
+                        break
+            return path
+        paths = await asyncio.gather(*[part(i, s, e) for i, (s, e) in enumerate(ranges)])
+        with open(src, "ab") as dst:
+            for path in paths:
+                with open(path, "rb") as f:
+                    shutil.copyfileobj(f, dst)
+                os.remove(path)
 
-        header = min(size, 65536)
-        await download_range(0, header)
-        downloaded = header
-        fast = is_faststart(src)
-        print("Faststart:", fast, flush=True)
-        if not fast or not duration or duration <= 40:
-            await download_range(downloaded, size)
-            print("Full download time:", round(time.time() - t0, 2), flush=True)
-            return try_match(src, folder)
-        result = (None, "", 0, 0)
-        for seconds in [35, 70, 120, 180]:
-            target = size if seconds >= duration else min(size, int(size * seconds / duration))
-            target = max(target, downloaded)
-            await download_range(downloaded, target)
-            downloaded = target
-            print("Stage", seconds, "Time download:", round(time.time() - t0, 2), flush=True)
-            try:
-                result = try_match(src, folder)
-            except Exception as e:
-                print("Stage", seconds, "failed:", e, flush=True)
-                if downloaded >= size:
-                    raise
-                continue
-            if result[0] and result[2] >= 0.75:
-                print("Confident at", seconds, "sec", flush=True)
-                return result
+    if not duration or duration <= 180:
+        await download_range(0, size)
+        print("Full download time:", round(time.time() - t0, 2), flush=True)
+        return try_match(src, folder)
+    header = min(size, 65536)
+    await download_range(0, header)
+    downloaded = header
+    if not is_faststart(src):
+        await download_range(downloaded, size)
+        print("Full download time:", round(time.time() - t0, 2), flush=True)
+        return try_match(src, folder)
+    result = (None, "", 0, 0)
+    for seconds in [35, 70, 120, 180]:
+        target = min(size, int(size * seconds / duration))
+        target = max(target, downloaded)
+        await download_range(downloaded, target)
+        downloaded = target
+        print("Stage", seconds, "Time download:", round(time.time() - t0, 2), flush=True)
+        try:
+            result = try_match(src, folder)
+        except Exception:
             if downloaded >= size:
-                break
-        return result
-    finally:
-        await asyncio.gather(*[c.disconnect() for c in clients], return_exceptions=True)
+                raise
+            continue
+        if result[0] and result[2] >= 0.75:
+            return result
+        if downloaded >= size:
+            break
+    return result
+
+def start_tg_loop():
+    global TG_LOOP
+    TG_LOOP = asyncio.new_event_loop()
+    def run():
+        asyncio.set_event_loop(TG_LOOP)
+        TG_LOOP.run_forever()
+    threading.Thread(target=run, daemon=True).start()
 
 def download_youtube(url, folder, seconds):
     import glob, stat, urllib.request, zipfile
@@ -287,7 +315,6 @@ def find_match(sets):
         print("full", round(top_score, 4), "second", round(second_score, 4), DB_NORM[top_idx][3], flush=True)
         if top_score >= 0.75:
             chosen = min([i for i, s in ranked if s >= top_score - 0.03])
-            print("chosen first channel:", chosen, DB_NORM[chosen][3], flush=True)
             return DB_NORM[chosen][2], DB_NORM[chosen][3], top_score, second_score
     ranked_all = sorted(best.items(), key=lambda x: x[1], reverse=True)
     ranked = [(i, s) for i, s in ranked_all if not DB_NORM[i][4]]
@@ -298,7 +325,6 @@ def find_match(sets):
         if top_score - second_score >= 0.03:
             i = ranked[0][0]
             return DB_NORM[i][2], DB_NORM[i][3], top_score, second_score
-    print("doubt, voting...", flush=True)
     windows = []
     for fps in sets[::2]:
         if len(fps) <= 6:
@@ -319,8 +345,6 @@ def find_match(sets):
     for (idx, off), p in points.items():
         per_video[idx] = max(per_video.get(idx, 0), p)
     vote = sorted(per_video.items(), key=lambda x: x[1], reverse=True)
-    for idx, p in vote[:5]:
-        print("VOTE", round(p, 2), DB_NORM[idx][3], flush=True)
     if vote:
         win_idx, win_points = vote[0]
         ratio = win_points / max(vote[1][1] if len(vote) > 1 else 0, 0.01)
@@ -328,15 +352,12 @@ def find_match(sets):
         if close:
             win_idx = min(close)
         full = best.get(win_idx, 0)
-        print("winner", DB_NORM[win_idx][3], "ratio", round(ratio, 3), "full", round(full, 4), flush=True)
         if full >= 0.75 or (ratio >= 1.20 and full >= 0.35):
             score = max(full, 0.62 + min(0.30, ratio - 1.20))
             return DB_NORM[win_idx][2], DB_NORM[win_idx][3], score, score - 0.05
     if ranked_full and ranked_full[0][1] >= 0.75:
         idx, s = ranked_full[0]
-        print("fallback full mushaf:", DB_NORM[idx][3], round(s, 4), flush=True)
         return DB_NORM[idx][2], DB_NORM[idx][3], s, s - 0.05
-    print("Not in DB", flush=True)
     return None, "", top_score, top_score
 
 def shown_score(score, second):
@@ -351,7 +372,7 @@ def try_match(src, folder):
 def process(url):
     with tempfile.TemporaryDirectory() as folder:
         if "t.me/" in url:
-            return asyncio.run(tg_process(url, folder))
+            return asyncio.run_coroutine_threadsafe(tg_process(url, folder), TG_LOOP).result(timeout=300)
         result, last_size = (None, "", 0, 0), 0
         for seconds in [35, 70, 120, 180]:
             src = download_youtube(url, folder, seconds)
@@ -379,6 +400,11 @@ async def handle(update, context):
     if not m:
         await update.message.reply_text("ابعت لينك ريلز او تيليجرام او شورتس يوتيوب")
         return
+    url = m.group(0).split("?")[0].rstrip("/")
+    if url in CACHE:
+        print("Cache hit:", url, flush=True)
+        await update.message.reply_text(CACHE[url])
+        return
     if not DB_NORM:
         await update.message.reply_text("قاعدة البيانات مش موجودة")
         return
@@ -392,11 +418,19 @@ async def handle(update, context):
         await msg.edit_text("مشكلة: " + err[:300])
         return
     if link and score > 0.55:
-        await msg.edit_text(f"لقيتها 👌\n{title}\nنسبة التطابق: {shown_score(score, second):.2f}%\n{link}")
+        answer = f"لقيتها 👌\n{title}\nنسبة التطابق: {shown_score(score, second):.2f}%\n{link}"
+        CACHE[url] = answer
+        try:
+            with open("cache.json", "w", encoding="utf-8") as f:
+                json.dump(CACHE, f, ensure_ascii=False)
+        except Exception:
+            pass
+        await msg.edit_text(answer)
     else:
         await msg.edit_text("ملقيتهاش، التلاوة دي مش موجودة في قاعدة البيانات")
 
 def main():
+    start_tg_loop()
     app = Application.builder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle))
