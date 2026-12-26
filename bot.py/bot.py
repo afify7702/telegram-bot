@@ -201,7 +201,19 @@ def download(url, folder):
         "noplaylist": True,
         "retries": 3,
         "ffmpeg_location": FFMPEG,
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["android", "ios", "tv", "web"],
+            }
+        },
     }
+    cookies = os.getenv("YT_COOKIES", "").strip()
+    if cookies:
+        cookie_path = os.path.join(folder, "cookies.txt")
+        with open(cookie_path, "w", encoding="utf-8") as f:
+            f.write(cookies.replace("\\n", "\n"))
+        opts["cookiefile"] = cookie_path
+        print("Using YT cookies", flush=True)
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.extract_info(url, download=True)
     files = []
@@ -369,7 +381,10 @@ async def handle(update, context):
     try:
         link, title, score, second = await asyncio.to_thread(process, m.group(0))
     except Exception as e:
-        await msg.edit_text("مشكلة: " + str(e))
+        err = str(e)
+        if "Sign in to confirm" in err:
+            err = "يوتيوب طالب تسجيل دخول من السيرفر، ابعت اللينك من تيليجرام او ريلز"
+        await msg.edit_text("مشكلة: " + err[:300])
         return
     shown = shown_score(score, second)
     if link and score > 0.55:
