@@ -133,9 +133,18 @@ def tg_download(url, out):
             msg = await client.get_messages(entity, ids=msg_id)
             if not msg or not msg.media:
                 raise Exception("ملقيتش فيديو في اللينك")
-            path = await client.download_media(msg, file=out)
-            print("Downloaded:", path, flush=True)
-            return path
+            total = msg.file.size if msg.file else 0
+            print("Size MB:", round(total / 1000000, 1), flush=True)
+            limit = 8000000
+            got = 0
+            with open(out, "wb") as f:
+                async for chunk in client.iter_download(msg.media, request_size=524288):
+                    f.write(chunk)
+                    got += len(chunk)
+                    if got >= limit:
+                        break
+            print("Downloaded MB:", round(got / 1000000, 1), flush=True)
+            return out
         finally:
             await client.disconnect()
 
@@ -185,6 +194,7 @@ def fp_sets(wav):
     y, _ = librosa.load(wav, sr=SR, mono=True)
     if len(y) < SR * 3:
         raise Exception("الصوت قصير اوي")
+    print("Audio sec:", round(len(y) / SR, 1), flush=True)
     mfcc = librosa.feature.mfcc(y=y, sr=SR)
     hop = 512
     chunk_frames = int(10 * SR / hop)
