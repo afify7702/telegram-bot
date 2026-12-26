@@ -23,7 +23,6 @@ except Exception:
 TOKEN = os.getenv("BOT_TOKEN", "حط_التوكن_هنا").strip()
 API_ID = int(os.getenv("API_ID", "0"))
 API_HASH = os.getenv("API_HASH", "").strip()
-SESSION_CACHE = {"value": os.getenv("TG_SESSION", "").strip()}
 ENTITY_CACHE = {}
 SR = 22050
 
@@ -111,13 +110,14 @@ async def tg_process(url, folder):
     channel, msg_id = m.group(1), int(m.group(2))
     print("Telegram:", channel, msg_id, flush=True)
     t0 = time.time()
-    clients = [TelegramClient(StringSession(SESSION_CACHE["value"] or None), API_ID, API_HASH) for _ in range(8)]
-    await asyncio.gather(*[c.connect() for c in clients])
+    clients = [TelegramClient(StringSession(), API_ID, API_HASH) for _ in range(8)]
+    async def auth(c):
+        await c.connect()
+        if not await c.is_user_authorized():
+            await c.sign_in(bot_token=TOKEN)
+    await asyncio.gather(*[auth(c) for c in clients])
     print("Connect time:", round(time.time() - t0, 2), flush=True)
     try:
-        if not await clients[0].is_user_authorized():
-            await clients[0].sign_in(bot_token=TOKEN)
-            SESSION_CACHE["value"] = clients[0].session.save()
         if channel in ENTITY_CACHE:
             entity = ENTITY_CACHE[channel]
         else:
@@ -257,7 +257,7 @@ def window_scores(old, new):
     return np.einsum("snd,nd->sn", windows, new, optimize=True)
 
 def score_all(fps):
-    new, new_d = norm(fps), None
+    new = norm(fps)
     new_d = diff_norm(new)
     out, keep = {}, max(1, int(len(new) * 0.7))
     for idx, entry in enumerate(DB_NORM):
