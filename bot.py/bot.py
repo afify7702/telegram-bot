@@ -193,38 +193,52 @@ def download(url, folder):
         out = os.path.join(folder, "input.mp4")
         return tg_download(url, out)
     tmpl = os.path.join(folder, "input.%(ext)s")
-    opts = {
-        "format": "bestaudio/best",
-        "outtmpl": tmpl,
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
-        "retries": 3,
-        "ffmpeg_location": FFMPEG,
-        "extractor_args": {
-            "youtube": {
-                "player_client": ["android", "ios", "tv", "web"],
-            }
-        },
-    }
+    clients = ["android_vr", "tv", "web_safari", "mweb", "ios", "android"]
     cookies = os.getenv("YT_COOKIES", "").strip()
+    cookie_path = None
     if cookies:
         cookie_path = os.path.join(folder, "cookies.txt")
         with open(cookie_path, "w", encoding="utf-8") as f:
             f.write(cookies.replace("\\n", "\n"))
-        opts["cookiefile"] = cookie_path
         print("Using YT cookies", flush=True)
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        ydl.extract_info(url, download=True)
-    files = []
-    for name in os.listdir(folder):
-        if name.startswith("input."):
-            path = os.path.join(folder, name)
-            if os.path.getsize(path) > 10000:
-                files.append(path)
-    if not files:
-        raise Exception("الملف منزلش")
-    return max(files, key=os.path.getsize)
+    last_err = None
+    for client_name in clients:
+        for name in os.listdir(folder):
+            if name.startswith("input."):
+                os.remove(os.path.join(folder, name))
+        opts = {
+            "format": "bestaudio/best",
+            "outtmpl": tmpl,
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "retries": 1,
+            "ffmpeg_location": FFMPEG,
+            "extractor_args": {
+                "youtube": {
+                    "player_client": [client_name],
+                }
+            },
+        }
+        if cookie_path:
+            opts["cookiefile"] = cookie_path
+        try:
+            print("Trying client:", client_name, flush=True)
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.extract_info(url, download=True)
+            files = []
+            for name in os.listdir(folder):
+                if name.startswith("input."):
+                    path = os.path.join(folder, name)
+                    if os.path.getsize(path) > 10000:
+                        files.append(path)
+            if files:
+                print("Client worked:", client_name, flush=True)
+                return max(files, key=os.path.getsize)
+        except Exception as e:
+            last_err = e
+            print("Client failed:", client_name, str(e)[:120], flush=True)
+    raise last_err or Exception("الملف منزلش")
 
 def to_wav(src, folder):
     wav = os.path.join(folder, "audio.wav")
