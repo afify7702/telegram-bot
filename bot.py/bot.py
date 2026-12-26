@@ -177,8 +177,8 @@ def tg_download(url, out):
         ])
         with open(out, "wb") as dst:
             for part_path in part_paths:
-                with open(part_path, "rb") as src:
-                    shutil.copyfileobj(src, dst)
+                with open(part_path, "rb") as f:
+                    shutil.copyfileobj(f, dst)
                 os.remove(part_path)
         print("Downloaded MB:", round(os.path.getsize(out) / 1000000, 1), flush=True)
         return out
@@ -187,6 +187,35 @@ def tg_download(url, out):
     if not path or not os.path.exists(out):
         raise Exception("الفيديو منزلش")
     return out
+
+def tg_download_message(chat_id, message_id, out):
+    if not API_ID or not API_HASH:
+        raise Exception("API_ID او API_HASH مش موجودين")
+    print("Telegram message:", chat_id, message_id, flush=True)
+
+    async def run():
+        from telethon import TelegramClient
+        from telethon.sessions import StringSession
+        client = TelegramClient(StringSession(SESSION_CACHE["value"] or None), API_ID, API_HASH)
+        await client.connect()
+        try:
+            if not await client.is_user_authorized():
+                await client.sign_in(bot_token=TOKEN)
+                SESSION_CACHE["value"] = client.session.save()
+                print("Session cached", flush=True)
+            entity = await client.get_entity(chat_id)
+            msg = await client.get_messages(entity, ids=message_id)
+            if not msg or not msg.media:
+                raise Exception("ملقيتش الفيديو في الرسالة")
+            total = msg.file.size if msg.file else 0
+            print("Size MB:", round(total / 1000000, 1), flush=True)
+            await client.download_media(msg, file=out)
+        finally:
+            await client.disconnect()
+        print("Downloaded MB:", round(os.path.getsize(out) / 1000000, 1), flush=True)
+        return out
+
+    return asyncio.run(run())
 
 def download(url, folder):
     if "t.me/" in url:
@@ -242,9 +271,12 @@ def download(url, folder):
     print("نزل الشورتس تمام", flush=True)
     return max(files, key=os.path.getsize)
 
-def to_wav(src, folder):
-    wav = os.path.join(folder, "audio.wav")
-    cmd = [FFMPEG, "-y", "-v", "error", "-i", src, "-vn", "-t", "180", "-ar", str(SR), "-ac", "1", wav]
+def to_wav(src, folder, name="audio.wav", audio_filter=None):
+    wav = os.path.join(folder, name)
+    cmd = [FFMPEG, "-y", "-v", "error", "-i", src, "-vn", "-t", "180"]
+    if audio_filter:
+        cmd += ["-af", audio_filter]
+    cmd += ["-ar", str(SR), "-ac", "1", wav]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     ok = r.returncode == 0 and os.path.exists(wav) and os.path.getsize(wav) > 10000
     if not ok:
@@ -297,7 +329,7 @@ def score_all(fps):
             old_d = entry[1].astype(np.float32)
             if len(old_d) >= len(new_d):
                 dper = window_scores(old_d, new_d)
-                scores = 0.6 * scores + 0.4 * dper.mean(axis=1)[:len(scores)]
+                scores = 0.5 * scores + 0.5 * dper.mean(axis=1)[:len(scores)]
         pos = int(np.argmax(scores))
         s = float(scores[pos]) - 0.03 * math.log10(max(len(scores), 1))
         out[idx] = (s, pos)
@@ -369,58 +401,88 @@ def shown_score(score, second):
         return min(99.99, 98 + (score - 0.55) * 4 + gap * 10)
     return min(96.99, 95 + max(0, score - 0.30) * 6 + max(0, gap) * 10)
 
+def process_file(src, folder):
+    t0 = time.time()
+    wav = to_wav(src, folder)
+    sets = fp_sets(wav)
+    print("Time fingerprint:", round(time.time() - t0, 1), flush=True)
+    t0 = time.time()
+    best = find_match(sets)
+    print("Time match:", round(time.time() - t0, 1), flush=True)
+    if best[0] and best[2] >= 0.75:
+        return best
+    print("Trying echo filter...", flush=True)
+    try:
+        filtered = to_wav(src, folder, "filtered.wav", "highpass=f=90,lowpass=f=7000,afftdn=nf=-30:tn=1,acompressor=threshold=-18dB:ratio=4:attack=5:release=100")
+        result = find_match(fp_sets(filtered))
+    except Exception as e:
+        print("Echo filter failed:", e, flush=True)
+        return best
+    print("Echo filter score:", round(result[2], 4), flush=True)
+    return result if result[2] > best[2] else best
+
 def process(url):
     with tempfile.TemporaryDirectory() as folder:
         t0 = time.time()
         src = download(url, folder)
         print("Time download:", round(time.time() - t0, 1), flush=True)
-        t0 = time.time()
-        wav = to_wav(src, folder)
-        sets = fp_sets(wav)
-        print("Time fingerprint:", round(time.time() - t0, 1), flush=True)
-        t0 = time.time()
-        result = find_match(sets)
-        print("Time match:", round(time.time() - t0, 1), flush=True)
-        return result
+        return process_file(src, folder)
 
-async def start(update, context):
-    await update.message.reply_text("ابعت لينك ريلز او تيليجرام او شورتس يوتيوب للشيخ محمد عبادة، وانا هجيب نفس التلاوة 👌")
+async def reply_result(update, result):
+    link, title, score, second = result
+    if link:
+        await update.message.reply_text(
+            f"لقيتها ✅\n{title}\nنسبة التطابق: {shown_score(score, second):.2f}%\n{link}"
+        )
+    else:
+        await update.message.reply_text("ملقيتهاش في قاعدة البيانات ❌")
 
-async def handle(update, context):
-    text = update.message.text.strip()
-    if update.effective_chat.type != "private":
-        mention = "@" + context.bot.username
-        r = update.message.reply_to_message
-        replied = bool(r and r.from_user and r.from_user.id == context.bot.id)
-        if mention.lower() not in text.lower() and not replied:
-            return
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("ابعت لينك يوتيوب أو تيليجرام، أو ابعت الفيديو نفسه، وأنا أجيبلك لينكه الأصلي على يوتيوب.")
+
+async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = (update.message.text or "").strip()
     m = re.search(r"https?://\S+", text)
     if not m:
-        await update.message.reply_text("ابعت لينك ريلز او تيليجرام او شورتس يوتيوب")
+        await update.message.reply_text("ابعت لينك أو فيديو.")
         return
-    if not DB_NORM:
-        await update.message.reply_text("قاعدة البيانات مش موجودة")
-        return
-    msg = await update.message.reply_text("جاري البحث بالبصمة...")
+    await update.message.reply_text("جاري البحث... 🔍")
     try:
-        link, title, score, second = await asyncio.to_thread(process, m.group(0))
+        result = await asyncio.to_thread(process, m.group(0))
+        await reply_result(update, result)
     except Exception as e:
-        err = str(e)
-        if "Sign in to confirm" in err:
-            err = "يوتيوب طالب تسجيل دخول من السيرفر، ابعت اللينك من تيليجرام او ريلز"
-        await msg.edit_text("مشكلة: " + err[:300])
+        print("Error:", e, flush=True)
+        await update.message.reply_text("حصلت مشكلة: " + str(e))
+
+async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.message
+    media = msg.video or msg.document or msg.audio or msg.voice or msg.video_note
+    if not media:
         return
-    shown = shown_score(score, second)
-    if link and score > 0.55:
-        await msg.edit_text(f"لقيتها 👌\n{title}\nنسبة التطابق: {shown:.2f}%\n{link}")
-    else:
-        await msg.edit_text("ملقيتهاش، التلاوة دي مش موجودة في قاعدة البيانات")
+    size = getattr(media, "file_size", 0) or 0
+    print("Received media MB:", round(size / 1000000, 1), flush=True)
+    await msg.reply_text("جاري البحث... 🔍")
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            src = os.path.join(folder, "input.mp4")
+            await asyncio.to_thread(
+                tg_download_message, msg.chat_id, msg.message_id, src
+            )
+            result = await asyncio.to_thread(process_file, src, folder)
+        await reply_result(update, result)
+    except Exception as e:
+        print("Error:", e, flush=True)
+        await msg.reply_text("حصلت مشكلة: " + str(e))
 
 def main():
     app = Application.builder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle))
-    print("Bot is running...", flush=True)
+    app.add_handler(MessageHandler(
+        filters.VIDEO | filters.Document.VIDEO | filters.AUDIO | filters.VOICE | filters.VIDEO_NOTE,
+        handle_video
+    ))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
+    print("Bot running...", flush=True)
     app.run_polling()
 
 if __name__ == "__main__":
