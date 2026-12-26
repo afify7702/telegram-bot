@@ -349,8 +349,8 @@ def find_match(sets):
     link, title = DB_NORM[win_idx][2], DB_NORM[win_idx][3]
     full = best.get(win_idx, 0)
     print("winner", title, "ratio", round(ratio, 3), "full", round(full, 4), flush=True)
-    if ratio >= 1.20 and full >= 0.35:
-        score = 0.62 + min(0.30, ratio - 1.20)
+    if full >= 0.75 or (ratio >= 1.20 and full >= 0.35):
+        score = max(full, 0.62 + min(0.30, ratio - 1.20))
         return link, title, score, score - 0.05
     print("Not in DB", flush=True)
     return None, "", full, full
