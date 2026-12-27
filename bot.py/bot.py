@@ -118,7 +118,6 @@ async def tg_parallel(get_msg, out):
         print("Size MB:", round(total / 1000000, 1), flush=True)
     finally:
         await client.disconnect()
-
     req = 524288
     parts = 8 if total > 8000000 else 1
     part_size = math.ceil(total / parts / req) * req
@@ -128,7 +127,6 @@ async def tg_parallel(get_msg, out):
         ranges.append((start, min(total, start + part_size)))
         start += part_size
     print("Parts:", len(ranges), flush=True)
-
     async def download_part(index, start, end):
         c = await tg_client()
         try:
@@ -147,10 +145,7 @@ async def tg_parallel(get_msg, out):
             return part_path
         finally:
             await c.disconnect()
-
-    part_paths = await asyncio.gather(*[
-        download_part(i, s, e) for i, (s, e) in enumerate(ranges)
-    ])
+    part_paths = await asyncio.gather(*[download_part(i, s, e) for i, (s, e) in enumerate(ranges)])
     with open(out, "wb") as dst:
         for part_path in part_paths:
             with open(part_path, "rb") as f:
@@ -168,14 +163,12 @@ def tg_download(url, out):
     channel = m.group(1)
     msg_id = int(m.group(2))
     print("Telegram:", channel, msg_id, flush=True)
-
     async def get_msg(client):
         entity = await client.get_entity(channel)
         msg = await client.get_messages(entity, ids=msg_id)
         if not msg or not msg.media:
             raise Exception("ملقيتش فيديو في اللينك")
         return msg
-
     path = asyncio.run(tg_parallel(get_msg, out))
     if not path or not os.path.exists(out):
         raise Exception("الفيديو منزلش")
@@ -185,34 +178,27 @@ def tg_download_message(chat_id, message_id, out):
     if not API_ID or not API_HASH:
         raise Exception("API_ID او API_HASH مش موجودين")
     print("Telegram message:", chat_id, message_id, flush=True)
-
     async def get_msg(client):
         entity = await client.get_entity(chat_id)
         msg = await client.get_messages(entity, ids=message_id)
         if not msg or not msg.media:
             raise Exception("ملقيتش الفيديو في الرسالة")
         return msg
-
     return asyncio.run(tg_parallel(get_msg, out))
 
 def download(url, folder):
     if "t.me/" in url:
         out = os.path.join(folder, "input.mp4")
         return tg_download(url, out)
-
     import glob, stat, urllib.request, zipfile
     bun_path = os.path.abspath("bun-linux-x64-baseline/bun")
     if not os.path.exists(bun_path):
         print("بنزل Bun...", flush=True)
-        urllib.request.urlretrieve(
-            "https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-linux-x64-baseline.zip",
-            "bun.zip"
-        )
+        urllib.request.urlretrieve("https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-linux-x64-baseline.zip", "bun.zip")
         with zipfile.ZipFile("bun.zip") as z:
             z.extractall(".")
         os.chmod(bun_path, os.stat(bun_path).st_mode | stat.S_IEXEC)
         print("Bun جاهز", flush=True)
-
     cookie_path = None
     ck = os.getenv("YT_COOKIES", "").replace("\\n", "\n").strip()
     if ck:
@@ -225,24 +211,12 @@ def download(url, folder):
         with open(cookie_path, "w", encoding="utf-8") as f:
             f.write("# Netscape HTTP Cookie File\n" + "\n".join(lines) + "\n")
         print("الكوكيز جاهزة:", len(lines), flush=True)
-
     base = os.path.join(folder, "input")
-    opts = {
-        "js_runtimes": {"bun": {"path": bun_path}},
-        "ffmpeg_location": FFMPEG,
-        "format": "249/139/250/140/bestaudio",
-        "outtmpl": base + ".%(ext)s",
-        "quiet": True,
-        "noprogress": True,
-        "noplaylist": True,
-        "concurrent_fragment_downloads": 8,
-    }
+    opts = {"js_runtimes": {"bun": {"path": bun_path}}, "ffmpeg_location": FFMPEG, "format": "249/139/250/140/bestaudio", "outtmpl": base + ".%(ext)s", "quiet": True, "noprogress": True, "noplaylist": True, "concurrent_fragment_downloads": 8}
     if cookie_path:
         opts["cookiefile"] = cookie_path
-
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.download([url])
-
     files = [p for p in glob.glob(base + ".*") if os.path.getsize(p) > 10000]
     if not files:
         raise Exception("الملف منزلش")
@@ -295,23 +269,27 @@ def score_all(fps):
     new = norm(fps)
     new_d = diff_norm(new)
     out = {}
-    keep = max(1, int(len(new) * 0.7))
     for idx, entry in enumerate(DB_NORM):
         old = entry[0].astype(np.float32)
         if len(old) < len(new):
             continue
         per = window_scores(old, new)
-        per.sort(axis=1)
-        scores = per[:, -keep:].mean(axis=1)
+        scores = per.mean(axis=1)
+        scores = 0.7 * scores + 0.3 * per.min(axis=1)
         if len(new_d) > 0:
             old_d = entry[1].astype(np.float32)
             if len(old_d) >= len(new_d):
                 dper = window_scores(old_d, new_d)
-                scores = 0.5 * scores + 0.5 * dper.mean(axis=1)[:len(scores)]
+                scores = 0.6 * scores + 0.4 * dper.mean(axis=1)[:len(scores)]
         pos = int(np.argmax(scores))
         s = float(scores[pos]) - 0.03 * math.log10(max(len(scores), 1))
         out[idx] = (s, pos)
     return out
+
+def prefer_first(idx, scores, margin=0.01):
+    s = scores.get(idx, 0)
+    close = [i for i, v in scores.items() if v >= s - margin]
+    return min(close) if close else idx
 
 def find_match(sets):
     best = {}
@@ -324,14 +302,12 @@ def find_match(sets):
         return None, "", 0, 0
     top_idx, top_score = ranked[0]
     second_score = ranked[1][1] if len(ranked) > 1 else 0
-    print("full", round(top_score, 4), "second", round(second_score, 4), DB_NORM[top_idx][3], flush=True)
-    if top_score >= 0.75:
-        close = [idx for idx, s in ranked if s >= top_score - 0.03]
-        chosen = min(close)
-        print("chosen first channel:", chosen, DB_NORM[chosen][3], flush=True)
-        return DB_NORM[chosen][2], DB_NORM[chosen][3], top_score, second_score
-    if top_score > 0.55 and top_score - second_score >= 0.03:
-        return DB_NORM[top_idx][2], DB_NORM[top_idx][3], top_score, second_score
+    for idx, s in ranked[:5]:
+        print("TOP", round(s, 4), DB_NORM[idx][3], flush=True)
+    if top_score >= 0.80 and top_score - second_score >= 0.04:
+        chosen = prefer_first(top_idx, best)
+        print("chosen", chosen, DB_NORM[chosen][3], flush=True)
+        return DB_NORM[chosen][2], DB_NORM[chosen][3], best[chosen], second_score
     print("doubt, voting...", flush=True)
     windows = []
     for fps in sets[::2]:
@@ -347,7 +323,9 @@ def find_match(sets):
     for win, start in windows:
         ranked_win = sorted(score_all(win).items(), key=lambda x: x[1][0], reverse=True)
         for rank, (idx, (s, pos)) in enumerate(ranked_win[:10]):
-            add = (10 - rank) * max(0.0, s - 0.30) ** 2 * 10
+            if s < 0.45:
+                continue
+            add = (10 - rank) * (s - 0.30) ** 2 * 10
             key = (idx, pos - start)
             points[key] = points.get(key, 0) + add
     per_video = {}
@@ -357,27 +335,21 @@ def find_match(sets):
     for idx, p in vote[:5]:
         print("VOTE", round(p, 2), DB_NORM[idx][3], flush=True)
     if not vote:
-        return None, "", 0, 0
+        return None, "", top_score, second_score
     win_idx, win_points = vote[0]
     second_points = vote[1][1] if len(vote) > 1 else 0
     ratio = win_points / max(second_points, 0.01)
-    close = [idx for idx, p in vote if p >= win_points / 1.10 and best.get(idx, 0) >= best.get(win_idx, 0) - 0.03]
-    if close:
-        win_idx = min(close)
-    link, title = DB_NORM[win_idx][2], DB_NORM[win_idx][3]
     full = best.get(win_idx, 0)
-    print("winner", title, "ratio", round(ratio, 3), "full", round(full, 4), flush=True)
-    if full >= 0.75 or (ratio >= 1.20 and full >= 0.35):
-        score = max(full, 0.62 + min(0.30, ratio - 1.20))
-        return link, title, score, score - 0.05
-    print("Not in DB", flush=True)
-    return None, "", full, full
+    print("winner", DB_NORM[win_idx][3], "ratio", round(ratio, 3), "full", round(full, 4), flush=True)
+    if ratio >= 1.50 and full >= 0.65 and full >= top_score - 0.03:
+        chosen = prefer_first(win_idx, best)
+        print("chosen", chosen, DB_NORM[chosen][3], flush=True)
+        return DB_NORM[chosen][2], DB_NORM[chosen][3], best[chosen], second_score
+    print("Not sure, not in DB", flush=True)
+    return None, "", top_score, second_score
 
 def shown_score(score, second):
-    gap = score - second
-    if score >= 0.55 and gap >= 0.03:
-        return min(99.99, 98 + (score - 0.55) * 4 + gap * 10)
-    return min(96.99, 95 + max(0, score - 0.30) * 6 + max(0, gap) * 10)
+    return max(0.0, min(100.0, score * 100))
 
 def process_file(src, folder):
     t0 = time.time()
@@ -387,7 +359,7 @@ def process_file(src, folder):
     t0 = time.time()
     best = find_match(sets)
     print("Time match:", round(time.time() - t0, 1), flush=True)
-    if best[0] and best[2] >= 0.75:
+    if best[0]:
         return best
     print("Trying echo filter...", flush=True)
     try:
@@ -397,7 +369,7 @@ def process_file(src, folder):
         print("Echo filter failed:", e, flush=True)
         return best
     print("Echo filter score:", round(result[2], 4), flush=True)
-    return result if result[2] > best[2] else best
+    return result if result[0] else best
 
 def process(url):
     with tempfile.TemporaryDirectory() as folder:
@@ -409,11 +381,9 @@ def process(url):
 async def reply_result(update, result):
     link, title, score, second = result
     if link:
-        await update.message.reply_text(
-            f"لقيتها ✅\n{title}\nنسبة التطابق: {shown_score(score, second):.2f}%\n{link}"
-        )
+        await update.message.reply_text(f"لقيتها ✅\n{title}\nنسبة التطابق: {shown_score(score, second):.2f}%\n{link}")
     else:
-        await update.message.reply_text("ملقيتهاش في قاعدة البيانات ❌")
+        await update.message.reply_text("لم أجد هذه التلاوة عندي ❌")
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("ابعت لينك يوتيوب أو تيليجرام، أو ابعت الفيديو نفسه، وأنا أجيبلك لينكه الأصلي على يوتيوب.")
@@ -444,9 +414,7 @@ async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
         with tempfile.TemporaryDirectory() as folder:
             src = os.path.join(folder, "input.mp4")
             t0 = time.time()
-            await asyncio.to_thread(
-                tg_download_message, msg.chat_id, msg.message_id, src
-            )
+            await asyncio.to_thread(tg_download_message, msg.chat_id, msg.message_id, src)
             print("Time download:", round(time.time() - t0, 1), flush=True)
             result = await asyncio.to_thread(process_file, src, folder)
         await reply_result(update, result)
@@ -457,10 +425,7 @@ async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
 def main():
     app = Application.builder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(MessageHandler(
-        filters.VIDEO | filters.Document.VIDEO | filters.AUDIO | filters.VOICE | filters.VIDEO_NOTE,
-        handle_video
-    ))
+    app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO | filters.AUDIO | filters.VOICE | filters.VIDEO_NOTE, handle_video))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     print("Bot running...", flush=True)
     app.run_polling()
