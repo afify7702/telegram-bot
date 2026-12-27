@@ -8,6 +8,7 @@ import shutil
 import asyncio
 import tempfile
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 import yt_dlp
 import numpy as np
@@ -33,8 +34,6 @@ API_HASH = os.getenv("API_HASH", "").strip()
 TG_SESSION = os.getenv("TG_SESSION", "").strip()
 SESSION_CACHE = {"value": TG_SESSION}
 SR = 22050
-CHUNK = SR * 10
-STEP = SR * 5
 
 try:
     with open("fingerprints.json", encoding="utf-8") as f:
@@ -237,7 +236,7 @@ def to_wav(src, folder, name="audio.wav", audio_filter=None):
         raise Exception("مفيش صوت: " + err)
     return wav
 
-def fp_sets(wav):
+def fp_one(wav):
     y, _ = librosa.load(wav, sr=SR, mono=True)
     if len(y) < SR * 3:
         raise Exception("الصوت قصير اوي")
@@ -248,28 +247,27 @@ def fp_sets(wav):
     step_frames = int(5 * SR / hop)
     csum = np.zeros((mfcc.shape[0], mfcc.shape[1] + 1), dtype=np.float64)
     np.cumsum(mfcc, axis=1, out=csum[:, 1:])
-    sets = []
-    for offset in [0, 0.5, 1.0, 1.5, 2.0]:
-        pos = int(offset * SR / hop)
-        fps = []
-        while pos + chunk_frames <= mfcc.shape[1] and len(fps) < 80:
-            seg_mean = (csum[:, pos + chunk_frames] - csum[:, pos]) / chunk_frames
-            fps.append(seg_mean)
-            pos += step_frames
-        if not fps:
-            fps.append(np.mean(mfcc, axis=1))
-        sets.append(fps)
-    return sets
+    fps = []
+    pos = 0
+    while pos + chunk_frames <= mfcc.shape[1] and len(fps) < 80:
+        seg_mean = (csum[:, pos + chunk_frames] - csum[:, pos]) / chunk_frames
+        fps.append(seg_mean)
+        pos += step_frames
+    if not fps:
+        fps.append(np.mean(mfcc, axis=1))
+    return fps
 
 def window_scores(old, new):
     windows = np.lib.stride_tricks.sliding_window_view(old, (len(new), old.shape[1]))[:, 0]
     return np.einsum("snd,nd->sn", windows, new, optimize=True)
 
-def score_all(fps):
+def _score_range(args):
+    fps, idxs = args
     new = norm(fps)
     new_d = diff_norm(new)
     out = {}
-    for idx, entry in enumerate(DB_NORM):
+    for idx in idxs:
+        entry = DB_NORM[idx]
         old = entry[0].astype(np.float32)
         if len(old) < len(new):
             continue
@@ -286,17 +284,24 @@ def score_all(fps):
         out[idx] = (s, pos)
     return out
 
+def score_all(fps, candidates=None):
+    idxs = list(range(len(DB_NORM))) if candidates is None else list(candidates)
+    parts = 8
+    size = math.ceil(len(idxs) / parts) or 1
+    jobs = [(fps, idxs[i:i + size]) for i in range(0, len(idxs), size)]
+    out = {}
+    with ThreadPoolExecutor(max_workers=parts) as ex:
+        for part in ex.map(_score_range, jobs):
+            out.update(part)
+    return out
+
 def prefer_first(idx, scores, margin=0.01):
     s = scores.get(idx, 0)
     close = [i for i, v in scores.items() if v >= s - margin]
     return min(close) if close else idx
 
-def find_match(sets):
-    best = {}
-    for fps in sets:
-        for idx, (s, pos) in score_all(fps).items():
-            if idx not in best or s > best[idx]:
-                best[idx] = s
+def find_match(fps):
+    best = {idx: s for idx, (s, pos) in score_all(fps).items()}
     ranked = sorted(best.items(), key=lambda x: x[1], reverse=True)
     if not ranked:
         return None, "", 0, 0
@@ -306,22 +311,25 @@ def find_match(sets):
         print("TOP", round(s, 4), DB_NORM[idx][3], flush=True)
     if top_score >= 0.80 and top_score - second_score >= 0.04:
         chosen = prefer_first(top_idx, best)
-        print("chosen", chosen, DB_NORM[chosen][3], flush=True)
+        print("sure, chosen", chosen, DB_NORM[chosen][3], flush=True)
         return DB_NORM[chosen][2], DB_NORM[chosen][3], best[chosen], second_score
     print("doubt, voting...", flush=True)
+    cand = [idx for idx, s in ranked if s >= top_score - 0.15][:50]
+    if len(cand) < 10:
+        cand = [idx for idx, s in ranked[:10]]
+    print("candidates", len(cand), flush=True)
     windows = []
-    for fps in sets[::2]:
-        if len(fps) <= 6:
-            windows.append((fps, 0))
-        else:
-            starts = list(range(0, len(fps) - 5, 3))
-            if starts[-1] != len(fps) - 6:
-                starts.append(len(fps) - 6)
-            for st in starts:
-                windows.append((fps[st:st + 6], st))
+    if len(fps) <= 6:
+        windows.append((fps, 0))
+    else:
+        starts = list(range(0, len(fps) - 5, 3))
+        if starts[-1] != len(fps) - 6:
+            starts.append(len(fps) - 6)
+        for st in starts:
+            windows.append((fps[st:st + 6], st))
     points = {}
     for win, start in windows:
-        ranked_win = sorted(score_all(win).items(), key=lambda x: x[1][0], reverse=True)
+        ranked_win = sorted(score_all(win, cand).items(), key=lambda x: x[1][0], reverse=True)
         for rank, (idx, (s, pos)) in enumerate(ranked_win[:10]):
             if s < 0.45:
                 continue
@@ -354,17 +362,17 @@ def shown_score(score, second):
 def process_file(src, folder):
     t0 = time.time()
     wav = to_wav(src, folder)
-    sets = fp_sets(wav)
+    fps = fp_one(wav)
     print("Time fingerprint:", round(time.time() - t0, 1), flush=True)
     t0 = time.time()
-    best = find_match(sets)
+    best = find_match(fps)
     print("Time match:", round(time.time() - t0, 1), flush=True)
-    if best[0]:
+    if best[0] or best[2] < 0.35:
         return best
     print("Trying echo filter...", flush=True)
     try:
         filtered = to_wav(src, folder, "filtered.wav", "highpass=f=90,lowpass=f=7000,afftdn=nf=-30:tn=1,acompressor=threshold=-18dB:ratio=4:attack=5:release=100")
-        result = find_match(fp_sets(filtered))
+        result = find_match(fp_one(filtered))
     except Exception as e:
         print("Echo filter failed:", e, flush=True)
         return best
