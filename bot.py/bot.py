@@ -118,7 +118,6 @@ async def tg_parallel(get_msg, out):
         print("Size MB:", round(total / 1000000, 1), flush=True)
     finally:
         await client.disconnect()
-
     req = 524288
     parts = 8 if total > 8000000 else 1
     part_size = math.ceil(total / parts / req) * req
@@ -128,7 +127,6 @@ async def tg_parallel(get_msg, out):
         ranges.append((start, min(total, start + part_size)))
         start += part_size
     print("Parts:", len(ranges), flush=True)
-
     async def download_part(index, start, end):
         c = await tg_client()
         try:
@@ -147,10 +145,7 @@ async def tg_parallel(get_msg, out):
             return part_path
         finally:
             await c.disconnect()
-
-    part_paths = await asyncio.gather(*[
-        download_part(i, s, e) for i, (s, e) in enumerate(ranges)
-    ])
+    part_paths = await asyncio.gather(*[download_part(i, s, e) for i, (s, e) in enumerate(ranges)])
     with open(out, "wb") as dst:
         for part_path in part_paths:
             with open(part_path, "rb") as f:
@@ -168,14 +163,12 @@ def tg_download(url, out):
     channel = m.group(1)
     msg_id = int(m.group(2))
     print("Telegram:", channel, msg_id, flush=True)
-
     async def get_msg(client):
         entity = await client.get_entity(channel)
         msg = await client.get_messages(entity, ids=msg_id)
         if not msg or not msg.media:
             raise Exception("ملقيتش فيديو في اللينك")
         return msg
-
     path = asyncio.run(tg_parallel(get_msg, out))
     if not path or not os.path.exists(out):
         raise Exception("الفيديو منزلش")
@@ -185,34 +178,27 @@ def tg_download_message(chat_id, message_id, out):
     if not API_ID or not API_HASH:
         raise Exception("API_ID او API_HASH مش موجودين")
     print("Telegram message:", chat_id, message_id, flush=True)
-
     async def get_msg(client):
         entity = await client.get_entity(chat_id)
         msg = await client.get_messages(entity, ids=message_id)
         if not msg or not msg.media:
             raise Exception("ملقيتش الفيديو في الرسالة")
         return msg
-
     return asyncio.run(tg_parallel(get_msg, out))
 
 def download(url, folder):
     if "t.me/" in url:
         out = os.path.join(folder, "input.mp4")
         return tg_download(url, out)
-
     import glob, stat, urllib.request, zipfile
     bun_path = os.path.abspath("bun-linux-x64-baseline/bun")
     if not os.path.exists(bun_path):
         print("بنزل Bun...", flush=True)
-        urllib.request.urlretrieve(
-            "https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-linux-x64-baseline.zip",
-            "bun.zip"
-        )
+        urllib.request.urlretrieve("https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-linux-x64-baseline.zip", "bun.zip")
         with zipfile.ZipFile("bun.zip") as z:
             z.extractall(".")
         os.chmod(bun_path, os.stat(bun_path).st_mode | stat.S_IEXEC)
         print("Bun جاهز", flush=True)
-
     cookie_path = None
     ck = os.getenv("YT_COOKIES", "").replace("\\n", "\n").strip()
     if ck:
@@ -225,24 +211,12 @@ def download(url, folder):
         with open(cookie_path, "w", encoding="utf-8") as f:
             f.write("# Netscape HTTP Cookie File\n" + "\n".join(lines) + "\n")
         print("الكوكيز جاهزة:", len(lines), flush=True)
-
     base = os.path.join(folder, "input")
-    opts = {
-        "js_runtimes": {"bun": {"path": bun_path}},
-        "ffmpeg_location": FFMPEG,
-        "format": "249/139/250/140/bestaudio",
-        "outtmpl": base + ".%(ext)s",
-        "quiet": True,
-        "noprogress": True,
-        "noplaylist": True,
-        "concurrent_fragment_downloads": 8,
-    }
+    opts = {"js_runtimes": {"bun": {"path": bun_path}}, "ffmpeg_location": FFMPEG, "format": "249/139/250/140/bestaudio", "outtmpl": base + ".%(ext)s", "quiet": True, "noprogress": True, "noplaylist": True, "concurrent_fragment_downloads": 8}
     if cookie_path:
         opts["cookiefile"] = cookie_path
-
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.download([url])
-
     files = [p for p in glob.glob(base + ".*") if os.path.getsize(p) > 10000]
     if not files:
         raise Exception("الملف منزلش")
@@ -251,7 +225,7 @@ def download(url, folder):
 
 def to_wav(src, folder, name="audio.wav", audio_filter=None):
     wav = os.path.join(folder, name)
-    cmd = [FFMPEG, "-y", "-v", "error", "-i", src, "-vn", "-t", "180"]
+    cmd = [FFMPEG, "-y", "-v", "error", "-i", src, "-vn", "-t", "90"]
     if audio_filter:
         cmd += ["-af", audio_filter]
     cmd += ["-ar", str(SR), "-ac", "1", wav]
@@ -409,9 +383,7 @@ def process(url):
 async def reply_result(update, result):
     link, title, score, second = result
     if link:
-        await update.message.reply_text(
-            f"لقيتها ✅\n{title}\nنسبة التطابق: {shown_score(score, second):.2f}%\n{link}"
-        )
+        await update.message.reply_text(f"لقيتها ✅\n{title}\nنسبة التطابق: {shown_score(score, second):.2f}%\n{link}")
     else:
         await update.message.reply_text("لم أجد هذه التلاوة في قناة الشيخ ❌")
 
@@ -444,9 +416,7 @@ async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
         with tempfile.TemporaryDirectory() as folder:
             src = os.path.join(folder, "input.mp4")
             t0 = time.time()
-            await asyncio.to_thread(
-                tg_download_message, msg.chat_id, msg.message_id, src
-            )
+            await asyncio.to_thread(tg_download_message, msg.chat_id, msg.message_id, src)
             print("Time download:", round(time.time() - t0, 1), flush=True)
             result = await asyncio.to_thread(process_file, src, folder)
         await reply_result(update, result)
@@ -457,10 +427,7 @@ async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
 def main():
     app = Application.builder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(MessageHandler(
-        filters.VIDEO | filters.Document.VIDEO | filters.AUDIO | filters.VOICE | filters.VIDEO_NOTE,
-        handle_video
-    ))
+    app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO | filters.AUDIO | filters.VOICE | filters.VIDEO_NOTE, handle_video))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     print("Bot running...", flush=True)
     app.run_polling()
