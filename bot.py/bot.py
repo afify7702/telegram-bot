@@ -303,7 +303,7 @@ def score_all(fps, candidates=None):
     new = norm(fps)
     new_d = diff_norm(new)
     out = {}
-    keep = max(1, int(len(new) * 0.7))
+    keep = len(new) if len(new) <= 4 else max(1, int(len(new) * 0.7))
     indexes = candidates if candidates is not None else range(len(DB_NORM))
     for idx in indexes:
         entry = DB_NORM[idx]
