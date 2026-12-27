@@ -1,3 +1,4 @@
+
 import os
 import re
 import gc
@@ -31,10 +32,28 @@ TOKEN = os.getenv("BOT_TOKEN", "حط_التوكن_هنا").strip()
 API_ID = int(os.getenv("API_ID", "0"))
 API_HASH = os.getenv("API_HASH", "").strip()
 TG_SESSION = os.getenv("TG_SESSION", "").strip()
+ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
 SESSION_CACHE = {"value": TG_SESSION}
 SR = 22050
 CHUNK = SR * 10
 STEP = SR * 5
+USERS_FILE = "/data/users.json" if os.path.isdir("/data") else "users.json"
+try:
+    with open(USERS_FILE, encoding="utf-8") as f:
+        USERS = set(json.load(f))
+except Exception:
+    USERS = set()
+
+def remember(update):
+    if update.effective_user:
+        uid = update.effective_user.id
+        if uid not in USERS:
+            USERS.add(uid)
+            try:
+                with open(USERS_FILE, "w", encoding="utf-8") as f:
+                    json.dump(sorted(USERS), f)
+            except Exception as e:
+                print("Users save failed:", e, flush=True)
 
 try:
     with open("fingerprints.json", encoding="utf-8") as f:
@@ -388,9 +407,17 @@ async def reply_result(update, result):
         await update.message.reply_text("لم أجد هذه التلاوة في قناة الشيخ ❌")
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("ابعت لينك يوتيوب أو تيليجرام، أو ابعت الفيديو نفسه، وأنا أجيبلك لينكه الأصلي على يوتيوب.")
+    remember(update)
+    await update.message.reply_text("أهلاً بك في بوت الشيخ محمد عبادة\nابعت لينك يوتيوب أو تيليجرام، أو ابعت الفيديو نفسه، وأنا أجيبلك لينكه الأصلي على يوتيوب.")
+
+async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    remember(update)
+    if not update.effective_user or update.effective_user.id != ADMIN_ID:
+        return
+    await update.message.reply_text(f"عدد المستخدمين: {len(USERS)}")
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    remember(update)
     text = (update.message.text or "").strip()
     m = re.search(r"https?://\S+", text)
     if not m:
@@ -405,6 +432,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("حصلت مشكلة: " + str(e))
 
 async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    remember(update)
     msg = update.message
     media = msg.video or msg.document or msg.audio or msg.voice or msg.video_note
     if not media:
@@ -427,6 +455,7 @@ async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
 def main():
     app = Application.builder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("stats", stats))
     app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO | filters.AUDIO | filters.VOICE | filters.VIDEO_NOTE, handle_video))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     print("Bot running...", flush=True)
