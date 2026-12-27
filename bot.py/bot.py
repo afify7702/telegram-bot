@@ -299,12 +299,14 @@ def window_scores(old, new):
     windows = np.lib.stride_tricks.sliding_window_view(old, (len(new), old.shape[1]))[:, 0]
     return np.einsum("snd,nd->sn", windows, new, optimize=True)
 
-def score_all(fps):
+def score_all(fps, candidates=None):
     new = norm(fps)
     new_d = diff_norm(new)
     out = {}
     keep = max(1, int(len(new) * 0.7))
-    for idx, entry in enumerate(DB_NORM):
+    indexes = candidates if candidates is not None else range(len(DB_NORM))
+    for idx in indexes:
+        entry = DB_NORM[idx]
         old = entry[0].astype(np.float32)
         if len(old) < len(new):
             continue
@@ -322,9 +324,12 @@ def score_all(fps):
     return out
 
 def find_match(sets):
+    pre = score_all(sets[len(sets) // 2])
+    candidates = [idx for idx, _ in sorted(pre.items(), key=lambda x: x[1][0], reverse=True)[:30]]
+    print("candidates:", len(candidates), flush=True)
     best = {}
     for fps in sets:
-        for idx, (s, pos) in score_all(fps).items():
+        for idx, (s, pos) in score_all(fps, candidates).items():
             if idx not in best or s > best[idx]:
                 best[idx] = s
     ranked = sorted(best.items(), key=lambda x: x[1], reverse=True)
@@ -353,7 +358,7 @@ def find_match(sets):
                 windows.append((fps[st:st + 6], st))
     points = {}
     for win, start in windows:
-        ranked_win = sorted(score_all(win).items(), key=lambda x: x[1][0], reverse=True)
+        ranked_win = sorted(score_all(win, candidates).items(), key=lambda x: x[1][0], reverse=True)
         for rank, (idx, (s, pos)) in enumerate(ranked_win[:10]):
             add = (10 - rank) * max(0.0, s - 0.30) ** 2 * 10
             key = (idx, pos - start)
@@ -395,7 +400,7 @@ def process_file(src, folder):
     t0 = time.time()
     best = find_match(sets)
     print("Time match:", round(time.time() - t0, 1), flush=True)
-    if best[0] and best[2] >= 0.75:
+    if best[0] and best[2] >= 0.65:
         return best
     print("Trying echo filter...", flush=True)
     try:
