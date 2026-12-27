@@ -7,9 +7,26 @@ for k in list(os.environ):
     if k.startswith("FADEHOST") or k in ("NODE_OPTIONS", "NODE_PATH"):
         del os.environ[k]
 
-CHANNEL_URLS = [
+MAIN_CHANNELS = {
+    "https://www.youtube.com/@mohoobada/videos",
+    "https://www.youtube.com/@telawaatmoobada/videos",
     "https://www.youtube.com/@shiekh_muhammad_obada/videos",
+}
+CHANNEL_URLS = [
+    "https://www.youtube.com/@mohoobada/videos",
+    "https://www.youtube.com/@telawaatmoobada/videos",
+    "https://www.youtube.com/@shiekh_muhammad_obada/videos",
+    "https://www.youtube.com/@obadatopics/videos",
+    "https://www.youtube.com/@mokhbton/videos",
+    "https://www.youtube.com/@ramadan_ajman/videos",
+    "https://www.youtube.com/@mazamiralquran9109/videos",
+    "https://www.youtube.com/@islamicaffairs_shj/videos",
 ]
+SHEIKH = re.compile(
+    r"محمد\s*عباد[ةه]|(mohamed|mohammad|muhammad|mohammed)\s*(obada|abada|ebada|obadah)",
+    re.I,
+)
+MIN_SECONDS = 120
 BUN_PATH = os.path.abspath("bun-linux-x64-baseline/bun")
 
 if not os.path.exists(BUN_PATH):
@@ -38,18 +55,27 @@ OPTS = {'js_runtimes': {'bun': {'path': BUN_PATH}}, 'ffmpeg_location': FFMPEG}
 if os.path.exists("cookies.txt"):
     OPTS["cookiefile"] = "cookies.txt"
 
-print("بجيب كل فيديوهات القناة التالتة...")
+print("بجيب كل فيديوهات القنوات...")
 videos = []
 seen_ids = set()
 for channel_url in CHANNEL_URLS:
     with yt_dlp.YoutubeDL({**OPTS, 'quiet': True, 'extract_flat': True}) as ydl:
         entries = ydl.extract_info(channel_url, download=False)['entries']
-    new_entries = [v for v in entries if v and v.get('id') and v['id'] not in seen_ids]
-    seen_ids.update(v['id'] for v in new_entries)
-    videos += new_entries
-    print(f"{channel_url} : لقيت {len(entries)} فيديو")
+    kept = 0
+    for v in entries:
+        if not v or not v.get('id') or v['id'] in seen_ids:
+            continue
+        if channel_url not in MAIN_CHANNELS:
+            if not SHEIKH.search(v.get('title') or ''):
+                continue
+            if (v.get('duration') or 0) < MIN_SECONDS:
+                continue
+        seen_ids.add(v['id'])
+        videos.append(v)
+        kept += 1
+    print(f"{channel_url} : لقيت {len(entries)} فيديو، هناخد {kept}")
 
-print(f"المجموع {len(videos)} فيديو من القناة التالتة")
+print(f"المجموع {len(videos)} فيديو")
 
 db = []
 if os.path.exists("fingerprints.json"):
@@ -84,6 +110,17 @@ def fingerprint_file(path):
     proc.wait()
     return fingerprints
 
+def is_duplicate(new_fps):
+    new = np.array(new_fps)[:, 1:]
+    new = new / (np.linalg.norm(new, axis=1, keepdims=True) + 1e-9)
+    for item in db:
+        old = np.array(item["fingerprints"])[:, 1:]
+        old = old / (np.linalg.norm(old, axis=1, keepdims=True) + 1e-9)
+        sims = new @ old.T
+        if (sims.max(axis=1) > 0.99).mean() > 0.8:
+            return item["title"]
+    return None
+
 for v in videos:
     link = f"https://www.youtube.com/watch?v={v['id']}"
     if link in done:
@@ -109,6 +146,10 @@ for v in videos:
         fingerprints = fingerprint_file(files[0])
         if not fingerprints:
             raise Exception("مفيش بصمات طلعت")
+        dup = is_duplicate(fingerprints)
+        if dup:
+            print(f"مكررة من: {dup}، هتخطاها", flush=True)
+            continue
         db.append({"title": title, "youtube_link": link, "fingerprints": fingerprints})
         done.add(link)
         with open("fingerprints.json", "w", encoding="utf-8") as f:
