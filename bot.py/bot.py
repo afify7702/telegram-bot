@@ -1,4 +1,3 @@
-
 import os
 import re
 import gc
@@ -38,11 +37,17 @@ SR = 22050
 CHUNK = SR * 10
 STEP = SR * 5
 USERS_FILE = "/data/users.json" if os.path.isdir("/data") else "users.json"
+CACHE_FILE = "/data/cache.json" if os.path.isdir("/data") else "cache.json"
 try:
     with open(USERS_FILE, encoding="utf-8") as f:
         USERS = set(json.load(f))
 except Exception:
     USERS = set()
+try:
+    with open(CACHE_FILE, encoding="utf-8") as f:
+        CACHE = json.load(f)
+except Exception:
+    CACHE = {}
 
 def remember(update):
     if update.effective_user:
@@ -54,6 +59,16 @@ def remember(update):
                     json.dump(sorted(USERS), f)
             except Exception as e:
                 print("Users save failed:", e, flush=True)
+
+def cache_put(key, result):
+    if not key or not result[0]:
+        return
+    CACHE[key] = list(result)
+    try:
+        with open(CACHE_FILE, "w", encoding="utf-8") as f:
+            json.dump(CACHE, f, ensure_ascii=False)
+    except Exception as e:
+        print("Cache save failed:", e, flush=True)
 
 try:
     with open("fingerprints.json", encoding="utf-8") as f:
@@ -423,9 +438,15 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not m:
         await update.message.reply_text("ابعت لينك أو فيديو.")
         return
+    url = m.group(0)
+    if url in CACHE:
+        print("Cache hit:", url, flush=True)
+        await reply_result(update, CACHE[url])
+        return
     await update.message.reply_text("جاري البحث... 🔍")
     try:
-        result = await asyncio.to_thread(process, m.group(0))
+        result = await asyncio.to_thread(process, url)
+        cache_put(url, result)
         await reply_result(update, result)
     except Exception as e:
         print("Error:", e, flush=True)
@@ -437,6 +458,11 @@ async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
     media = msg.video or msg.document or msg.audio or msg.voice or msg.video_note
     if not media:
         return
+    key = getattr(media, "file_unique_id", None)
+    if key and key in CACHE:
+        print("Cache hit:", key, flush=True)
+        await reply_result(update, CACHE[key])
+        return
     size = getattr(media, "file_size", 0) or 0
     print("Received media MB:", round(size / 1000000, 1), flush=True)
     await msg.reply_text("جاري البحث... 🔍")
@@ -447,6 +473,7 @@ async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await asyncio.to_thread(tg_download_message, msg.chat_id, msg.message_id, src)
             print("Time download:", round(time.time() - t0, 1), flush=True)
             result = await asyncio.to_thread(process_file, src, folder)
+        cache_put(key, result)
         await reply_result(update, result)
     except Exception as e:
         print("Error:", e, flush=True)
