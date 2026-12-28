@@ -146,7 +146,7 @@ for v in videos:
         fingerprints = fingerprint_file(files[0])
         if not fingerprints:
             raise Exception("مفيش بصمات طلعت")
-        dup = is_duplicate(fingerprints)
+        dup = None
         if dup:
             print(f"مكررة من: {dup}، هتخطاها", flush=True)
             continue
