@@ -128,6 +128,7 @@ for item in DB:
             diff_norm(arr).astype(np.float16),
             item["youtube_link"],
             item.get("title", ""),
+            item.get("channel", ""),
         ))
 del DB
 gc.collect()
@@ -323,6 +324,15 @@ def score_all(fps, candidates=None):
         out[idx] = (s, pos)
     return out
 
+CHANNEL_RANK = {
+    "https://www.youtube.com/@mohoobada/videos": 0,
+    "https://www.youtube.com/@telawaatmoobada/videos": 1,
+    "https://www.youtube.com/@shiekh_muhammad_obada/videos": 2,
+}
+
+def channel_rank(idx):
+    return CHANNEL_RANK.get(DB_NORM[idx][4], 99)
+
 def find_match(sets):
     pre = score_all(sets[len(sets) // 2])
     candidates = [idx for idx, _ in sorted(pre.items(), key=lambda x: x[1][0], reverse=True)[:30]]
@@ -338,6 +348,12 @@ def find_match(sets):
     top_idx, top_score = ranked[0]
     second_score = ranked[1][1] if len(ranked) > 1 else 0
     print("full", round(top_score, 4), "second", round(second_score, 4), DB_NORM[top_idx][3], flush=True)
+    if top_score >= 0.75:
+        close = [idx for idx, s in ranked if s >= top_score - 0.01]
+        official = min(close, key=lambda idx: (channel_rank(idx), -best[idx]))
+        if channel_rank(official) < channel_rank(top_idx):
+            print("prefer official:", DB_NORM[official][3], flush=True)
+            return DB_NORM[official][2], DB_NORM[official][3], best[official], second_score
     if top_score >= 0.75 and top_score - second_score >= 0.02:
         return DB_NORM[top_idx][2], DB_NORM[top_idx][3], top_score, second_score
     if top_score > 0.55 and top_score - second_score >= 0.03:
@@ -371,6 +387,12 @@ def find_match(sets):
     win_idx, win_points = vote[0]
     second_points = vote[1][1] if len(vote) > 1 else 0
     ratio = win_points / max(second_points, 0.01)
+    close_vote = [
+        idx for idx, p in vote
+        if p >= win_points / 1.02 and best.get(idx, 0) >= best.get(win_idx, 0) - 0.01
+    ]
+    if close_vote:
+        win_idx = min(close_vote, key=lambda idx: (channel_rank(idx), -per_video[idx]))
     link, title = DB_NORM[win_idx][2], DB_NORM[win_idx][3]
     full = best.get(win_idx, 0)
     print("winner", title, "ratio", round(ratio, 3), "full", round(full, 4), flush=True)
