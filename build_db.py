@@ -71,6 +71,7 @@ for channel_url in CHANNEL_URLS:
             if (v.get('duration') or 0) < MIN_SECONDS:
                 continue
         seen_ids.add(v['id'])
+        v["_channel"] = channel_url
         videos.append(v)
         kept += 1
     print(f"{channel_url} : لقيت {len(entries)} فيديو، هناخد {kept}")
@@ -83,6 +84,17 @@ if os.path.exists("fingerprints.json"):
         db = json.load(f)
 done = {v["youtube_link"] for v in db}
 print(f"هنكمل من {len(db)}")
+
+channel_by_link = {
+    f"https://www.youtube.com/watch?v={v['id']}": v.get("_channel", "")
+    for v in videos
+}
+for item in db:
+    if not item.get("channel"):
+        item["channel"] = channel_by_link.get(item["youtube_link"], "")
+with open("fingerprints.json", "w", encoding="utf-8") as f:
+    json.dump(db, f, ensure_ascii=False)
+print("ضفت القنوات للقديم", flush=True)
 
 SR = 22050
 CHUNK = SR * 10
@@ -150,7 +162,7 @@ for v in videos:
         if dup:
             print(f"مكررة من: {dup}، هتخطاها", flush=True)
             continue
-        db.append({"title": title, "youtube_link": link, "fingerprints": fingerprints})
+        db.append({"title": title, "youtube_link": link, "channel": v.get("_channel", ""), "fingerprints": fingerprints})
         done.add(link)
         with open("fingerprints.json", "w", encoding="utf-8") as f:
             json.dump(db, f, ensure_ascii=False)
