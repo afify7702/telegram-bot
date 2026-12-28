@@ -420,46 +420,60 @@ def process(url):
         return process_file(src, folder)
 
 async def reply_result(update, result):
+    msg = update.effective_message
+    if not msg:
+        return
     link, title, score, second = result
     if link:
-        await update.message.reply_text(f"لقيتها ✅\n{title}\nنسبة التطابق: {shown_score(score, second):.2f}%\n{link}")
+        await msg.reply_text(f"لقيتها ✅\n{title}\nنسبة التطابق: {shown_score(score, second):.2f}%\n{link}")
     else:
-        await update.message.reply_text("لم أجد هذه التلاوة في قناة الشيخ ❌")
+        await msg.reply_text("لم أجد هذه التلاوة في قناة الشيخ ❌")
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     remember(update)
-    await update.message.reply_text("أهلاً بك في بوت الشيخ محمد عبادة\nابعت لينك يوتيوب أو تيليجرام، أو ابعت الفيديو نفسه، وأنا أجيبلك لينكه الأصلي على يوتيوب.")
+    msg = update.effective_message
+    if not msg:
+        return
+    await msg.reply_text("أهلاً بك في بوت الشيخ محمد عبادة\nابعت لينك يوتيوب أو تيليجرام، أو ابعت الفيديو نفسه، وأنا أجيبلك لينكه الأصلي على يوتيوب.")
 
 async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
     remember(update)
     if not update.effective_user or update.effective_user.id != ADMIN_ID:
         return
-    await update.message.reply_text(f"عدد المستخدمين: {len(USERS)}")
+    msg = update.effective_message
+    if not msg:
+        return
+    await msg.reply_text(f"عدد المستخدمين: {len(USERS)}")
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     remember(update)
-    text = (update.message.text or "").strip()
+    msg = update.effective_message
+    if not msg or not msg.text:
+        return
+    text = msg.text.strip()
     m = re.search(r"https?://\S+", text)
     if not m:
-        await update.message.reply_text("ابعت لينك أو فيديو.")
+        await msg.reply_text("ابعت لينك أو فيديو.")
         return
     url = m.group(0)
     if url in CACHE:
         print("Cache hit:", url, flush=True)
         await reply_result(update, CACHE[url])
         return
-    await update.message.reply_text("جاري البحث... 🔍")
+    await msg.reply_text("جاري البحث... 🔍")
     try:
         result = await asyncio.to_thread(process, url)
         cache_put(url, result)
         await reply_result(update, result)
     except Exception as e:
         print("Error:", e, flush=True)
-        await update.message.reply_text("حصلت مشكلة: " + str(e))
+        await msg.reply_text("حصلت مشكلة: " + str(e))
 
 async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
     remember(update)
-    msg = update.message
+    msg = update.effective_message
+    if not msg:
+        return
     media = msg.video or msg.document or msg.audio or msg.voice or msg.video_note
     if not media:
         return
