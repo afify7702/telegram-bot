@@ -4,10 +4,12 @@ import gc
 import json
 import time
 import math
+import base64
 import shutil
 import asyncio
 import tempfile
 import subprocess
+import urllib.request
 
 import yt_dlp
 import numpy as np
@@ -28,6 +30,7 @@ except Exception:
     FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 
 TOKEN = os.getenv("BOT_TOKEN", "حط_التوكن_هنا").strip()
+GEMINI_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 API_ID = int(os.getenv("API_ID", "0"))
 API_HASH = os.getenv("API_HASH", "").strip()
 TG_SESSION = os.getenv("TG_SESSION", "").strip()
@@ -48,6 +51,47 @@ try:
         CACHE = json.load(f)
 except Exception:
     CACHE = {}
+
+SURAHS = ["الفاتحة","البقرة","آل عمران","النساء","المائدة","الأنعام","الأعراف","الأنفال","التوبة","يونس","هود","يوسف","الرعد","إبراهيم","الحجر","النحل","الإسراء","الكهف","مريم","طه","الأنبياء","الحج","المؤمنون","النور","الفرقان","الشعراء","النمل","القصص","العنكبوت","الروم","لقمان","السجدة","الأحزاب","سبأ","فاطر","يس","الصافات","ص","الزمر","غافر","فصلت","الشورى","الزخرف","الدخان","الجاثية","الأحقاف","محمد","الفتح","الحجرات","ق","الذاريات","الطور","النجم","القمر","الرحمن","الواقعة","الحديد","المجادلة","الحشر","الممتحنة","الصف","الجمعة","المنافقون","التغابن","الطلاق","التحريم","الملك","القلم","الحاقة","المعارج","نوح","الجن","المزمل","المدثر","القيامة","الإنسان","المرسلات","النبأ","النازعات","عبس","التكوير","الانفطار","المطففين","الانشقاق","البروج","الطارق","الأعلى","الغاشية","الفجر","البلد","الشمس","الليل","الضحى","الشرح","التين","العلق","القدر","البينة","الزلزلة","العاديات","القارعة","التكاثر","العصر","الهمزة","الفيل","قريش","الماعون","الكوثر","الكافرون","النصر","المسد","الإخلاص","الفلق","الناس"]
+
+def clean_ar(t):
+    t = re.sub(r"[ًٌٍَُِّْٰـ]", "", t or "")
+    t = re.sub(r"[أإآ]", "ا", t)
+    return t.replace("ة", "ه").replace("ى", "ي")
+
+def surah_of(text):
+    ct = clean_ar(text)
+    found = ""
+    for name in SURAHS:
+        if clean_ar(name) in ct and len(name) > len(found):
+            found = name
+    return found
+
+def detect_surah(wav):
+    if not GEMINI_KEY or not wav:
+        print("Verse check skipped: no GEMINI_API_KEY", flush=True)
+        return ""
+    try:
+        clip = os.path.join(os.path.dirname(wav), "verse.mp3")
+        subprocess.run([FFMPEG, "-y", "-v", "error", "-i", wav, "-t", "30", "-ac", "1", "-ar", "16000", "-b:a", "32k", clip], check=True, timeout=60)
+        with open(clip, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode()
+        body = json.dumps({"contents": [{"parts": [
+            {"text": "اسمع التلاوة وحدد اسم السورة فقط، كلمة أو كلمتين، من غير أي شرح. لو مش متأكد اكتب: مش عارف"},
+            {"inline_data": {"mime_type": "audio/mp3", "data": b64}},
+        ]}]}).encode()
+        req = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + GEMINI_KEY,
+            data=body, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = json.loads(r.read().decode())
+        text = data["candidates"][0]["content"]["parts"][0]["text"]
+        surah = surah_of(text)
+        print("Verse check:", text.strip(), "->", surah, flush=True)
+        return surah
+    except Exception as e:
+        print("Verse check failed:", e, flush=True)
+        return ""
 
 def remember(update):
     if update.effective_user:
@@ -225,7 +269,7 @@ def download(url, folder):
     if "t.me/" in url:
         out = os.path.join(folder, "input.mp4")
         return tg_download(url, out)
-    import glob, stat, urllib.request, zipfile
+    import glob, stat, zipfile
     bun_path = os.path.abspath("bun-linux-x64-baseline/bun")
     if not os.path.exists(bun_path):
         print("بنزل Bun...", flush=True)
@@ -333,7 +377,7 @@ CHANNEL_RANK = {
 def channel_rank(idx):
     return CHANNEL_RANK.get(DB_NORM[idx][4], 99)
 
-def find_match(sets):
+def find_match(sets, wav=None):
     pre = score_all(sets[len(sets) // 2])
     candidates = [idx for idx, _ in sorted(pre.items(), key=lambda x: x[1][0], reverse=True)[:30]]
     print("candidates:", len(candidates), flush=True)
@@ -393,9 +437,31 @@ def find_match(sets):
     ]
     if close_vote:
         win_idx = min(close_vote, key=lambda idx: (channel_rank(idx), -per_video[idx]))
+    verse_ok = False
+    detected = detect_surah(wav)
+    if detected:
+        same = [(idx, p) for idx, p in vote if surah_of(DB_NORM[idx][3]) == detected]
+        if same:
+            if surah_of(DB_NORM[win_idx][3]) != detected:
+                print("Verse override:", DB_NORM[win_idx][3], "->", DB_NORM[same[0][0]][3], flush=True)
+                win_idx, win_points = same[0]
+            verse_ok = True
+        else:
+            print("No", detected, "in top 30, expanding...", flush=True)
+            pool = [i for i in range(len(DB_NORM)) if surah_of(DB_NORM[i][3]) == detected]
+            scored = score_all(sets[len(sets) // 2], pool)
+            if scored:
+                idx, (s, pos) = max(scored.items(), key=lambda x: x[1][0])
+                print("Expanded best", round(s, 4), DB_NORM[idx][3], flush=True)
+                if s >= 0.30:
+                    return DB_NORM[idx][2], DB_NORM[idx][3], max(s, 0.62), max(s, 0.62) - 0.05
+            return None, "", 0, 0
     link, title = DB_NORM[win_idx][2], DB_NORM[win_idx][3]
     full = best.get(win_idx, 0)
     print("winner", title, "ratio", round(ratio, 3), "full", round(full, 4), flush=True)
+    if verse_ok and win_points >= 3:
+        score = max(full, 0.62)
+        return link, title, score, score - 0.05
     if full >= 0.75 or (ratio >= 1.20 and full >= 0.35):
         score = max(full, 0.62 + min(0.30, ratio - 1.20))
         return link, title, score, score - 0.05
@@ -414,14 +480,14 @@ def process_file(src, folder):
     sets = fp_sets(wav)
     print("Time fingerprint:", round(time.time() - t0, 1), flush=True)
     t0 = time.time()
-    best = find_match(sets)
+    best = find_match(sets, wav)
     print("Time match:", round(time.time() - t0, 1), flush=True)
     if best[0] and best[2] >= 0.65:
         return best
     print("Trying echo filter...", flush=True)
     try:
         filtered = to_wav(src, folder, "filtered.wav", "highpass=f=90,lowpass=f=7000,afftdn=nf=-30:tn=1,acompressor=threshold=-18dB:ratio=4:attack=5:release=100")
-        result = find_match(fp_sets(filtered))
+        result = find_match(fp_sets(filtered), filtered)
     except Exception as e:
         print("Echo filter failed:", e, flush=True)
         return best
@@ -473,7 +539,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     url = m.group(0)
     cache_key = "v2:" + url
-    if cache_key in CACHE:
+    if cache_key in CACHE and CACHE[cache_key][2] >= 0.75:
         print("Cache hit:", url, flush=True)
         await reply_result(update, CACHE[cache_key])
         return
@@ -495,7 +561,7 @@ async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not media:
         return
     key = getattr(media, "file_unique_id", None)
-    if key and key in CACHE:
+    if key and key in CACHE and CACHE[key][2] >= 0.75:
         print("Cache hit:", key, flush=True)
         await reply_result(update, CACHE[key])
         return
