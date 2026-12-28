@@ -338,11 +338,8 @@ def find_match(sets):
     top_idx, top_score = ranked[0]
     second_score = ranked[1][1] if len(ranked) > 1 else 0
     print("full", round(top_score, 4), "second", round(second_score, 4), DB_NORM[top_idx][3], flush=True)
-    if top_score >= 0.75:
-        close = [idx for idx, s in ranked if s >= top_score - 0.03]
-        chosen = min(close)
-        print("chosen first channel:", chosen, DB_NORM[chosen][3], flush=True)
-        return DB_NORM[chosen][2], DB_NORM[chosen][3], top_score, second_score
+    if top_score >= 0.75 and top_score - second_score >= 0.02:
+        return DB_NORM[top_idx][2], DB_NORM[top_idx][3], top_score, second_score
     if top_score > 0.55 and top_score - second_score >= 0.03:
         return DB_NORM[top_idx][2], DB_NORM[top_idx][3], top_score, second_score
     print("doubt, voting...", flush=True)
@@ -374,9 +371,6 @@ def find_match(sets):
     win_idx, win_points = vote[0]
     second_points = vote[1][1] if len(vote) > 1 else 0
     ratio = win_points / max(second_points, 0.01)
-    close = [idx for idx, p in vote if p >= win_points / 1.10 and best.get(idx, 0) >= best.get(win_idx, 0) - 0.03]
-    if close:
-        win_idx = min(close)
     link, title = DB_NORM[win_idx][2], DB_NORM[win_idx][3]
     full = best.get(win_idx, 0)
     print("winner", title, "ratio", round(ratio, 3), "full", round(full, 4), flush=True)
@@ -456,14 +450,15 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text("ابعت لينك أو فيديو.")
         return
     url = m.group(0)
-    if url in CACHE:
+    cache_key = "v2:" + url
+    if cache_key in CACHE:
         print("Cache hit:", url, flush=True)
-        await reply_result(update, CACHE[url])
+        await reply_result(update, CACHE[cache_key])
         return
     await msg.reply_text("جاري البحث... 🔍")
     try:
         result = await asyncio.to_thread(process, url)
-        cache_put(url, result)
+        cache_put(cache_key, result)
         await reply_result(update, result)
     except Exception as e:
         print("Error:", e, flush=True)
