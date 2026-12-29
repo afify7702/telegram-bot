@@ -1,0 +1,24 @@
+name: Build fingerprints
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install yt-dlp librosa imageio-ffmpeg numpy
+      - run: |
+          unzip -o *.zip
+          mv fingerprints*.json fingerprints.json
+          ls -lh
+      - run: python build_db.py
+        env:
+          YT_COOKIES: ${{ secrets.YT_COOKIES }}
+      - run: zip -9 fingerprints.zip fingerprints.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fingerprints
+          path: fingerprints.zip
