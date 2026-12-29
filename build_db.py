@@ -51,7 +51,7 @@ if _ck:
         f.write("# Netscape HTTP Cookie File\n" + "\n".join(lines) + "\n")
     print(f"الكوكيز جاهزة: {len(lines)} كوكي")
 
-OPTS = {'js_runtimes': {'bun': {'path': BUN_PATH}}, 'remote_components': ['ejs:github'], 'ffmpeg_location': FFMPEG}
+OPTS = {'js_runtimes': {'deno': {}}, 'remote_components': {'ejs:github'}, 'ffmpeg_location': FFMPEG}
 if os.path.exists("cookies.txt"):
     OPTS["cookiefile"] = "cookies.txt"
 
