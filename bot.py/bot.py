@@ -115,8 +115,14 @@ def cache_put(key, result):
         print("Cache save failed:", e, flush=True)
 
 try:
-    with open("fingerprints.json", encoding="utf-8") as f:
-        DB = json.load(f)
+    if os.path.exists("fingerprints.json"):
+        with open("fingerprints.json", encoding="utf-8") as f:
+            DB = json.load(f)
+    else:
+        import zipfile
+        with zipfile.ZipFile("fingerprints.zip") as z:
+            name = [n for n in z.namelist() if n.endswith(".json")][0]
+            DB = json.loads(z.read(name).decode("utf-8"))
     print("Loaded", len(DB), flush=True)
 except Exception as e:
     DB = []
