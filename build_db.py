@@ -51,7 +51,7 @@ if _ck:
         f.write("# Netscape HTTP Cookie File\n" + "\n".join(lines) + "\n")
     print(f"الكوكيز جاهزة: {len(lines)} كوكي")
 
-OPTS = {'js_runtimes': {'bun': {'path': BUN_PATH}}, 'ffmpeg_location': FFMPEG}
+OPTS = {'js_runtimes': {'bun': {'path': BUN_PATH}}, 'remote_components': ['ejs:github'], 'ffmpeg_location': FFMPEG}
 if os.path.exists("cookies.txt"):
     OPTS["cookiefile"] = "cookies.txt"
 
@@ -145,7 +145,7 @@ for v in videos:
             os.remove(old)
         with yt_dlp.YoutubeDL({
             **OPTS,
-            'format': '249/139/250/140/bestaudio',
+            'format': '249/139/250/140/bestaudio/best',
             'outtmpl': base + '.%(ext)s',
             'quiet': True,
             'noprogress': True,
