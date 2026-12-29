@@ -22,7 +22,10 @@ jobs:
 
       - run: pip install -U "yt-dlp[default]" librosa imageio-ffmpeg numpy
 
-      - run: unzip -o "fingerprints*.zip" || true
+      - run: |
+          unzip -o "fingerprints*.zip" || true
+          mv "fingerprints (2).json" fingerprints.json || true
+          ls -lh fingerprints.json
 
       - run: python build_db.py
         env:
