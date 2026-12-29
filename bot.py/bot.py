@@ -117,6 +117,12 @@ def cache_put(key, result):
             json.dump(CACHE, f, ensure_ascii=False)
     except Exception as e:
         print("Cache save failed:", e, flush=True)
+
+
+# ============================================================================
+# landmark fingerprint engine (fp_index, inlined)
+# ============================================================================
+
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
@@ -194,13 +200,16 @@ _KEY_OFFSET = 1 << (_KEY_BITS - 1)   # +/- 1,048,576 frames = +/- 4.6 hours
 # ============================================================================
 
 
+FFMPEG_BIN = os.environ.get("FFMPEG_BIN", "ffmpeg")
+
+
 def load_audio(path, max_seconds=None, start_seconds=0.0, sr=SAMPLE_RATE):
     """Decode any ffmpeg-readable file to float32 mono at `sr` Hz.
 
     max_seconds / start_seconds let you grab only the head of a long file
     without decoding all of it.
     """
-    cmd = [FFMPEG, "-nostdin", "-loglevel", "error", "-threads", "1"]
+    cmd = [FFMPEG_BIN, "-nostdin", "-loglevel", "error", "-threads", "1"]
     if start_seconds:
         cmd += ["-ss", "%.3f" % float(start_seconds)]
     cmd += ["-i", str(path)]
@@ -607,6 +616,309 @@ __all__ = [
     "ACCEPT_MIN_ALIGNED", "ACCEPT_MIN_MARGIN", "SAMPLE_RATE", "N_FFT", "HOP",
 ]
 
+
+# the bot's own ffmpeg resolution wins over the engine default
+FFMPEG_BIN = FFMPEG
+
+# ============================================================================
+# index builder  (python3 bot.py --build)
+# ============================================================================
+
+import argparse
+import sys
+
+DEFAULT_DB = "fingerprints.json"
+DEFAULT_OUT = "index.npz"
+DEFAULT_SECONDS = 60      # only the head of each recording is downloaded
+SAVE_EVERY = 5            # write index.npz after this many new items
+YTDLP = "yt-dlp"
+
+
+# ---------------------------------------------------------------------------
+# helpers
+# ---------------------------------------------------------------------------
+
+
+def normalize_link(link):
+    """Stable identity for a link, so http/https, youtu.be and ?t= all match."""
+    s = str(link or "").strip()
+    if not s:
+        return ""
+    s = s.split("#")[0]
+    base, _, query = s.partition("?")
+    base = base.rstrip("/")
+    low = base.lower()
+    if "youtu.be/" in low:
+        vid = base.rsplit("/", 1)[-1]
+        if vid:
+            return "https://www.youtube.com/watch?v=" + vid
+    if "youtube.com" in low and "/shorts/" in low:
+        vid = base.rsplit("/", 1)[-1]
+        if vid:
+            return "https://www.youtube.com/watch?v=" + vid
+    keep = []
+    for part in query.split("&"):
+        if part.startswith("v=") or part.startswith("list="):
+            keep.append(part)
+    base = base.replace("http://", "https://")
+    if base.startswith("https://youtube.com"):
+        base = base.replace("https://youtube.com", "https://www.youtube.com")
+    if base.startswith("https://m.youtube.com"):
+        base = base.replace("https://m.youtube.com", "https://www.youtube.com")
+    if keep:
+        return base + "?" + "&".join(keep)
+    return base
+
+
+def is_youtube(link):
+    low = str(link).lower()
+    return "youtube.com" in low or "youtu.be" in low
+
+
+def load_db(path):
+    """Read fingerprints.json. Returns a list of dicts with link/title/channel."""
+    with open(path, "r", encoding="utf-8") as fh:
+        raw = json.load(fh)
+
+    if isinstance(raw, dict):
+        # some builds store {video_id: item} or {"items": [...]}
+        if "items" in raw and isinstance(raw["items"], list):
+            rows = raw["items"]
+        else:
+            rows = []
+            for key, val in raw.items():
+                if isinstance(val, dict):
+                    val = dict(val)
+                    val.setdefault("video_id", key)
+                    rows.append(val)
+    elif isinstance(raw, list):
+        rows = raw
+    else:
+        raise SystemExit("fingerprints.json: unsupported top level type %r" % type(raw))
+
+    items = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        link = row.get("youtube_link") or row.get("link") or row.get("url") or ""
+        if isinstance(link, (list, tuple)):
+            link = link[0] if link else ""
+        items.append({
+            "link": str(link).strip(),
+            "title": str(row.get("title") or ""),
+            "channel": str(row.get("channel") or ""),
+            "video_id": str(row.get("video_id") or ""),
+        })
+    return items
+
+
+def find_ffmpeg():
+    """ffmpeg on PATH, else imageio-ffmpeg's bundled binary, else None."""
+    p = os.environ.get("FFMPEG_BIN") or shutil.which("ffmpeg")
+    if p and os.path.exists(p):
+        return p
+    try:
+        import imageio_ffmpeg
+        p = imageio_ffmpeg.get_ffmpeg_exe()
+        if p and os.path.exists(p):
+            return p
+    except Exception:
+        pass
+    return None
+
+
+def ytdlp_command(url, workdir, seconds, ytdlp=YTDLP, cookies=None, ffmpeg=None):
+    cmd = [
+        ytdlp,
+        "-f", "ba/worst",           # audio-only stream, smallest available
+        "-S", "+size,+abr",         # ...and sort ascending by size, then bitrate
+        "--no-playlist",
+        "--no-warnings",
+        "--no-progress",
+        "--retries", "2",
+        "--socket-timeout", "20",
+        "-o", os.path.join(workdir, "%(id)s.%(ext)s"),
+    ]
+    if is_youtube(url):
+        # download only the first N seconds instead of the whole video
+        cmd += ["--download-sections", "*0-%d" % int(seconds)]
+    if cookies:
+        cmd += ["--cookies", cookies]
+    if ffmpeg:
+        cmd += ["--ffmpeg-location", ffmpeg]
+    cmd.append(url)
+    return cmd
+
+
+def download_audio(url, workdir, seconds=DEFAULT_SECONDS, ytdlp=YTDLP,
+                   cookies=None, timeout=300, ffmpeg=None):
+    """Download the cheapest audio stream into workdir; return its path."""
+    os.makedirs(workdir, exist_ok=True)
+    cmd = ytdlp_command(url, workdir, seconds, ytdlp=ytdlp, cookies=cookies,
+                        ffmpeg=ffmpeg)
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          timeout=timeout)
+    files = [os.path.join(workdir, f) for f in os.listdir(workdir)]
+    files = [f for f in files if not f.endswith(".part") and os.path.isfile(f)]
+    if proc.returncode != 0 or not files:
+        err = proc.stderr.decode("utf-8", "replace").strip().splitlines()
+        tail = " | ".join(err[-3:]) if err else "no output"
+        raise RuntimeError("yt-dlp failed: %s" % tail[:400])
+    files.sort(key=os.path.getsize, reverse=True)
+    return files[0]
+
+
+def fingerprint_url(url, workdir, seconds=DEFAULT_SECONDS, ytdlp=YTDLP,
+                    cookies=None, ffmpeg=None):
+    """Download -> decode 16 kHz mono (head only) -> fingerprint."""
+    path = download_audio(url, workdir, seconds=seconds, ytdlp=ytdlp,
+                          cookies=cookies, ffmpeg=ffmpeg)
+    audio = load_audio(path, max_seconds=seconds, sr=SAMPLE_RATE)
+    if audio.size < SAMPLE_RATE:
+        raise RuntimeError("decoded less than 1 s of audio")
+    return fingerprint(audio)
+
+
+# ---------------------------------------------------------------------------
+# main
+# ---------------------------------------------------------------------------
+
+
+def build_main(argv=None):
+    ap = argparse.ArgumentParser(description="Build index.npz from fingerprints.json")
+    ap.add_argument("--db", default=DEFAULT_DB, help="path to fingerprints.json")
+    ap.add_argument("--out", default=DEFAULT_OUT, help="path to index.npz")
+    ap.add_argument("--seconds", type=int, default=DEFAULT_SECONDS,
+                    help="seconds of each recording to download/fingerprint")
+    ap.add_argument("--limit", type=int, default=0, help="stop after N new items")
+    ap.add_argument("--save-every", type=int, default=SAVE_EVERY)
+    ap.add_argument("--ytdlp", default=YTDLP)
+    ap.add_argument("--cookies", default=None, help="cookies.txt for yt-dlp")
+    ap.add_argument("--tmpdir", default=None, help="where downloads go (default: temp)")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="parse the DB and list what would be downloaded, then exit")
+    args = ap.parse_args(argv)
+
+    # ffmpeg: PATH first, then imageio-ffmpeg's bundled binary
+    ffmpeg = find_ffmpeg()
+    if ffmpeg:
+        FFMPEG_BIN = ffmpeg
+        print("[build] ffmpeg: %s" % ffmpeg)
+    else:
+        print("[build] WARNING: no ffmpeg found; yt-dlp sections and decoding will fail")
+
+    # cookies: --cookies, else a cookies.txt sitting next to the script
+    if not args.cookies:
+        for cand in ("cookies.txt", os.path.join(os.path.dirname(os.path.abspath(__file__)), "cookies.txt")):
+            if os.path.exists(cand):
+                args.cookies = cand
+                print("[build] cookies: %s" % cand)
+                break
+
+    # db: if fingerprints.json is missing but fingerprints.zip is there, unpack it
+    if not os.path.exists(args.db):
+        zpath = os.path.splitext(args.db)[0] + ".zip"
+        if os.path.exists(zpath):
+            import zipfile
+            with zipfile.ZipFile(zpath) as z:
+                name = [n for n in z.namelist() if n.endswith(".json")][0]
+                with open(args.db, "wb") as out:
+                    out.write(z.read(name))
+            print("[build] unpacked %s -> %s" % (zpath, args.db))
+
+    items = load_db(args.db)
+    print("[build] %s: %d entries" % (args.db, len(items)))
+    no_link = [i for i in items if not i["link"]]
+    if no_link:
+        print("[build] WARNING: %d entries have no youtube_link and cannot be indexed"
+              % len(no_link))
+
+    # de-duplicate on the normalised link, keep the first spelling
+    seen = set()
+    uniq = []
+    for it in items:
+        key = normalize_link(it["link"])
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        uniq.append(it)
+    print("[build] %d unique links (%d duplicates/blank dropped)"
+          % (len(uniq), len(items) - len(uniq)))
+
+    if os.path.exists(args.out):
+        idx = FingerprintIndex.load(args.out)
+        print("[build] resuming: index.npz already holds %d hashes for %d recordings"
+              % (len(idx), idx.n_videos))
+    else:
+        idx = FingerprintIndex()
+
+    have = set(normalize_link(k) for k in idx.video_keys)
+    todo = [it for it in uniq if normalize_link(it["link"]) not in have]
+    print("[build] %d already indexed, %d to do" % (len(uniq) - len(todo), len(todo)))
+    if args.limit:
+        todo = todo[:args.limit]
+        print("[build] --limit: doing %d this run" % len(todo))
+
+    if args.dry_run:
+        for it in todo[:20]:
+            print("  would fetch %s  (%s)" % (it["link"], it["title"][:60]))
+        if len(todo) > 20:
+            print("  ... and %d more" % (len(todo) - 20))
+        return 0
+
+    tmp_root = args.tmpdir or tempfile.mkdtemp(prefix="fpbuild-")
+    os.makedirs(tmp_root, exist_ok=True)
+    failed = []
+    added = 0
+
+    def save():
+        idx.finalize()
+        idx.save(args.out)
+        print("[build] saved %s: %d hashes, %d recordings"
+              % (args.out, len(idx), idx.n_videos))
+
+    try:
+        for n, it in enumerate(todo, 1):
+            link = it["link"]
+            workdir = os.path.join(tmp_root, "item-%05d" % n)
+            try:
+                print("[build] %d/%d %s" % (n, len(todo), link))
+                hashes, times = fingerprint_url(link, workdir, seconds=args.seconds,
+                                                ytdlp=args.ytdlp, cookies=args.cookies,
+                                                ffmpeg=ffmpeg)
+                if hashes.size == 0:
+                    raise RuntimeError("no landmarks found (silence or too short?)")
+                idx.add_hashes(hashes, times, link, title=it["title"])
+                added += 1
+                print("[build]    -> %d hashes" % hashes.size)
+            except Exception as exc:                      # keep going, record it
+                failed.append((link, str(exc)[:300]))
+                print("[build]    !! %s" % str(exc)[:300])
+            finally:
+                shutil.rmtree(workdir, ignore_errors=True)
+                if added and added % max(1, args.save_every) == 0:
+                    save()
+                    added = 0
+    except KeyboardInterrupt:
+        print("\n[build] interrupted -- saving what we have")
+    finally:
+        save()
+        if not args.tmpdir:
+            shutil.rmtree(tmp_root, ignore_errors=True)
+
+    if failed:
+        log = os.path.splitext(args.out)[0] + "_failed.txt"
+        with open(log, "w", encoding="utf-8") as fh:
+            for link, err in failed:
+                fh.write("%s\t%s\n" % (link, err))
+        print("[build] %d failures written to %s" % (len(failed), log))
+    print("[build] done: %d hashes over %d recordings" % (len(idx), idx.n_videos))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+
 # ============================================================================
 # index (built once by build_index.py)
 # ============================================================================
@@ -951,21 +1263,11 @@ async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text("حصلت مشكلة: " + str(e))
 
 
-def main():
+def run_bot():
     if not TOKEN:
         raise ValueError("BOT_TOKEN مش موجود")
     try:
         get_index()
     except Exception as e:
         print("INDEX NOT BUILT:", e, flush=True)
-    app = Application.builder().token(TOKEN).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("stats", stats))
-    app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO | filters.AUDIO | filters.VOICE | filters.VIDEO_NOTE, handle_video))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
-    print("Bot running...", flush=True)
-    app.run_polling()
-
-
-if __name__ == "__main__":
-    main()
+    app = Application.builder(
