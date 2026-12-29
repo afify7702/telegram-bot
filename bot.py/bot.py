@@ -32,7 +32,7 @@ try:
 except Exception: USERS = set()
 try:
     with open(CACHE_FILE, encoding="utf-8") as f:
-        CACHE = {k: v for k, v in json.load(f).items() if k.startswith("v2:")}
+        CACHE = {k: v for k, v in json.load(f).items() if k.startswith("v3:")}
 except Exception: CACHE = {}
 
 SURAHS = ["الفاتحة","البقرة","آل عمران","النساء","المائدة","الأنعام","الأعراف","الأنفال","التوبة","يونس","هود","يوسف","الرعد","إبراهيم","الحجر","النحل","الإسراء","الكهف","مريم","طه","الأنبياء","الحج","المؤمنون","النور","الفرقان","الشعراء","النمل","القصص","العنكبوت","الروم","لقمان","السجدة","الأحزاب","سبأ","فاطر","يس","الصافات","ص","الزمر","غافر","فصلت","الشورى","الزخرف","الدخان","الجاثية","الأحقاف","محمد","الفتح","الحجرات","ق","الذاريات","الطور","النجم","القمر","الرحمن","الواقعة","الحديد","المجادلة","الحشر","الممتحنة","الصف","الجمعة","المنافقون","التغابن","الطلاق","التحريم","الملك","القلم","الحاقة","المعارج","نوح","الجن","المزمل","المدثر","القيامة","الإنسان","المرسلات","النبأ","النازعات","عبس","التكوير","الانفطار","المطففين","الانشقاق","البروج","الطارق","الأعلى","الغاشية","الفجر","البلد","الشمس","الليل","الضحى","الشرح","التين","العلق","القدر","البينة","الزلزلة","العاديات","القارعة","التكاثر","العصر","الهمزة","الفيل","قريش","الماعون","الكوثر","الكافرون","النصر","المسد","الإخلاص","الفلق","الناس"]
@@ -49,8 +49,12 @@ def surah_of(text):
 
 def tier_of(title):
     t = clean_ar(title)
-    if "القران كامل" in t or "المصحف" in t or "ختمه" in t: return 2
-    if "جزء" in t: return 1
+    if "full version" in t or "المصحف" in t or "ختمه" in t:
+        return 2
+    if "القران" in t and "كامل" in t:
+        return 2
+    if "جزء" in t:
+        return 1
     return 0
 
 def shown_score(score, second):
@@ -352,10 +356,12 @@ def find_match(sets):
         for idx, (s, pos) in score_all(fps, candidates).items():
             if idx not in best or s > best[idx]:
                 best[idx] = s
-    ranked = sorted(best.items(), key=lambda x: x[1], reverse=True)
+    ranked = sorted(best.items(),
+                    key=lambda x: x[1] - 0.03 * tier_of(DB_NORM[x[0]][3]),
+                    reverse=True)
     LAST_RANKED = [(DB_NORM[idx][2], DB_NORM[idx][3], s) for idx, s in ranked]
     for link, title, s in LAST_RANKED[:5]:
-        print("RANK", round(s, 4), title, flush=True)
+        print("RANK", round(s, 4), "tier", tier_of(title), title, flush=True)
     if not ranked:
         return None, "", 0, 0
     top_idx, top_score = ranked[0]
@@ -363,8 +369,8 @@ def find_match(sets):
     print("full", round(top_score, 4), "second", round(second_score, 4), DB_NORM[top_idx][3], flush=True)
     if top_score >= 0.75:
         close = [idx for idx, s in ranked if s >= top_score - 0.03]
-        chosen = min(close)
-        print("chosen first channel:", chosen, DB_NORM[chosen][3], flush=True)
+        chosen = min(close, key=lambda i: (tier_of(DB_NORM[i][3]), i))
+        print("chosen:", chosen, DB_NORM[chosen][3], flush=True)
         return DB_NORM[chosen][2], DB_NORM[chosen][3], top_score, second_score
     if top_score > 0.55 and top_score - second_score >= 0.03:
         return DB_NORM[top_idx][2], DB_NORM[top_idx][3], top_score, second_score
@@ -399,7 +405,7 @@ def find_match(sets):
     ratio = win_points / max(second_points, 0.01)
     close = [idx for idx, p in vote if p >= win_points / 1.10 and best.get(idx, 0) >= best.get(win_idx, 0) - 0.03]
     if close:
-        win_idx = min(close)
+        win_idx = min(close, key=lambda i: (tier_of(DB_NORM[i][3]), i))
     link, title = DB_NORM[win_idx][2], DB_NORM[win_idx][3]
     full = best.get(win_idx, 0)
     print("winner", title, "ratio", round(ratio, 3), "full", round(full, 4), flush=True)
@@ -470,7 +476,7 @@ def download_link(url, folder):
     return files[0]
 
 def identify(path, cache_key=""):
-    key = "v2:" + cache_key if cache_key else ""
+    key = "v3:" + cache_key if cache_key else ""
     if key and key in CACHE:
         print("Cache hit", flush=True); return tuple(CACHE[key])
     found = None
@@ -508,8 +514,8 @@ async def handle_media(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     media = msg.audio or msg.voice or msg.video or msg.video_note or msg.document
     if not media: return
     key = getattr(media, "file_unique_id", "") or ""
-    if key and "v2:" + key in CACHE:
-        await msg.reply_text(format_result(CACHE["v2:" + key]))
+    if key and "v3:" + key in CACHE:
+        await msg.reply_text(format_result(CACHE["v3:" + key]))
         return
     size = getattr(media, "file_size", 0) or 0
     print("Received media MB:", round(size / 1000000, 1), flush=True)
@@ -543,8 +549,8 @@ async def handle_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     url = m.group(0).rstrip(").,")
     key = cache_key_for_url(url)
-    if key and "v2:" + key in CACHE:
-        await msg.reply_text(format_result(CACHE["v2:" + key]))
+    if key and "v3:" + key in CACHE:
+        await msg.reply_text(format_result(CACHE["v3:" + key]))
         return
     status = await msg.reply_text("جاري البحث... 🔍")
     try:
