@@ -25,12 +25,14 @@ SR = 22050
 BASE = os.path.dirname(os.path.abspath(__file__))
 USERS_FILE = "/data/users.json" if os.path.isdir("/data") else "users.json"
 CACHE_FILE = "/data/cache.json" if os.path.isdir("/data") else "cache.json"
+LAST_RANKED = []
 
 try:
     with open(USERS_FILE, encoding="utf-8") as f: USERS = set(json.load(f))
 except Exception: USERS = set()
 try:
-    with open(CACHE_FILE, encoding="utf-8") as f: CACHE = json.load(f)
+    with open(CACHE_FILE, encoding="utf-8") as f:
+        CACHE = {k: v for k, v in json.load(f).items() if k.startswith("v2:")}
 except Exception: CACHE = {}
 
 SURAHS = ["الفاتحة","البقرة","آل عمران","النساء","المائدة","الأنعام","الأعراف","الأنفال","التوبة","يونس","هود","يوسف","الرعد","إبراهيم","الحجر","النحل","الإسراء","الكهف","مريم","طه","الأنبياء","الحج","المؤمنون","النور","الفرقان","الشعراء","النمل","القصص","العنكبوت","الروم","لقمان","السجدة","الأحزاب","سبأ","فاطر","يس","الصافات","ص","الزمر","غافر","فصلت","الشورى","الزخرف","الدخان","الجاثية","الأحقاف","محمد","الفتح","الحجرات","ق","الذاريات","الطور","النجم","القمر","الرحمن","الواقعة","الحديد","المجادلة","الحشر","الممتحنة","الصف","الجمعة","المنافقون","التغابن","الطلاق","التحريم","الملك","القلم","الحاقة","المعارج","نوح","الجن","المزمل","المدثر","القيامة","الإنسان","المرسلات","النبأ","النازعات","عبس","التكوير","الانفطار","المطففين","الانشقاق","البروج","الطارق","الأعلى","الغاشية","الفجر","البلد","الشمس","الليل","الضحى","الشرح","التين","العلق","القدر","البينة","الزلزلة","العاديات","القارعة","التكاثر","العصر","الهمزة","الفيل","قريش","الماعون","الكوثر","الكافرون","النصر","المسد","الإخلاص","الفلق","الناس"]
@@ -72,7 +74,7 @@ def cache_key_for_url(url):
     if m: return "tt:" + m.group(1)
     m = re.search(r"instagram\.com/(?:reel|reels|p|tv)/([\w-]+)", u)
     if m: return "ig:" + m.group(1)
-    m = re.search(r"(?:facebook\.com|fb\.watch)/.*?(?:videos/|watch/?\?v=|reel/)(\d+)", u)
+    m = re.search(r"(?:facebook\.com|fb\.watch)/.*?(?:videos/|watch/?\?v=|reel/|share/r/)(\d+)", u)
     if m: return "fb:" + m.group(1)
     m = re.search(r"(?:twitter\.com|x\.com)/\w+/status/(\d+)", u)
     if m: return "x:" + m.group(1)
@@ -210,12 +212,8 @@ async def tg_parallel(get_msg, out):
         await client.disconnect()
     req = 524288
     parts = 8 if total > 8000000 else 1
-    part_size = math.ceil(total / parts / req) * req
-    ranges = []
-    start = 0
-    while start < total:
-        ranges.append((start, min(total, start + part_size)))
-        start += part_size
+    bounds = [0] + [((total * i // parts) // req) * req for i in range(1, parts)] + [total]
+    ranges = [(bounds[i], bounds[i + 1]) for i in range(parts) if bounds[i + 1] > bounds[i]]
     print("Parts:", len(ranges), flush=True)
     async def download_part(index, start, end):
         c = await tg_client()
@@ -342,6 +340,7 @@ def score_all(fps, candidates=None):
     return out
 
 def find_match(sets):
+    global LAST_RANKED
     if not DB_NORM:
         return None, "", 0, 0
     coarse = score_all(sets[len(sets) // 2])
@@ -354,6 +353,9 @@ def find_match(sets):
             if idx not in best or s > best[idx]:
                 best[idx] = s
     ranked = sorted(best.items(), key=lambda x: x[1], reverse=True)
+    LAST_RANKED = [(DB_NORM[idx][2], DB_NORM[idx][3], s) for idx, s in ranked]
+    for link, title, s in LAST_RANKED[:5]:
+        print("RANK", round(s, 4), title, flush=True)
     if not ranked:
         return None, "", 0, 0
     top_idx, top_score = ranked[0]
@@ -468,23 +470,28 @@ def download_link(url, folder):
     return files[0]
 
 def identify(path, cache_key=""):
-    if cache_key and cache_key in CACHE:
-        print("Cache hit", flush=True); return tuple(CACHE[cache_key])
+    key = "v2:" + cache_key if cache_key else ""
+    if key and key in CACHE:
+        print("Cache hit", flush=True); return tuple(CACHE[key])
     found = None
     try: found = match_engine(path)
     except Exception as e: print("Match failed:", e, flush=True)
     result = (found[1], found[0], shown_score(found[2], found[3])) if found and found[0] else None
     score = found[2] if found else 0
-    if result and score >= SURE_SCORE:
-        print("Sure match, skipping verse check", flush=True)
-        cache_put(cache_key, result)
-        return result
     if result:
         surah = detect_surah(path)
         if surah and clean_ar(surah) not in clean_ar(result[0]) and tier_of(result[0]) == 0:
             print("Surah mismatch, title=%s heard=%s" % (result[0][:60], surah), flush=True)
-            return None
-        cache_put(cache_key, result)
+            alt = None
+            for link, title, s in LAST_RANKED:
+                if clean_ar(surah) in clean_ar(title) and s >= 0.35 and s >= score - 0.20:
+                    alt = (title, link, shown_score(s, s - 0.05))
+                    print("Surah alternative:", round(s, 4), title, flush=True)
+                    break
+            if not alt:
+                return None
+            result = alt
+        cache_put(key, result)
     return result
 
 async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -501,8 +508,8 @@ async def handle_media(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     media = msg.audio or msg.voice or msg.video or msg.video_note or msg.document
     if not media: return
     key = getattr(media, "file_unique_id", "") or ""
-    if key and key in CACHE:
-        await msg.reply_text(format_result(CACHE[key]))
+    if key and "v2:" + key in CACHE:
+        await msg.reply_text(format_result(CACHE["v2:" + key]))
         return
     size = getattr(media, "file_size", 0) or 0
     print("Received media MB:", round(size / 1000000, 1), flush=True)
@@ -536,8 +543,8 @@ async def handle_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     url = m.group(0).rstrip(").,")
     key = cache_key_for_url(url)
-    if key in CACHE:
-        await msg.reply_text(format_result(CACHE[key]))
+    if key and "v2:" + key in CACHE:
+        await msg.reply_text(format_result(CACHE["v2:" + key]))
         return
     status = await msg.reply_text("جاري البحث... 🔍")
     try:
