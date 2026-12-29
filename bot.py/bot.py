@@ -43,8 +43,8 @@ def surah_of(text):
 
 def tier_of(title):
     t = clean_ar(title)
-    if "القران كامل" in t or "المصحف كامل" in t or "ختمه" in t: return 2
-    if "جزء" in t and "كامل" in t: return 1
+    if "القران كامل" in t or "المصحف" in t or "ختمه" in t: return 2
+    if "جزء" in t: return 1
     return 0
 
 def detect_surah(src):
@@ -139,8 +139,7 @@ def match_audio(path):
         total = np.zeros(len(old) - len(q) + 1, dtype=np.float32)
         for i in range(len(q)):
             total += sims[i, i:i + len(total)]
-        score = float(total.max()) / len(q)
-        cands.append((score, item))
+        cands.append((float(total.max()) / len(q), item))
     cands.sort(key=lambda x: -x[0])
     for score, item in cands[:5]:
         print("Candidate score=%.4f tier=%d title=%s" % (score, tier_of(item["title"]), item["title"][:60]), flush=True)
@@ -160,12 +159,17 @@ def cookies_path():
         return p
     return None
 
-def yt_search(query):
-    opts = {"quiet": True, "no_warnings": True, "extract_flat": True}
+def ydl_opts(extra=None):
+    opts = {"quiet": True, "no_warnings": True, "noplaylist": True,
+            "socket_timeout": 30, "retries": 3, "ffmpeg_location": FFMPEG}
     c = cookies_path()
     if c: opts["cookiefile"] = c
+    if extra: opts.update(extra)
+    return opts
+
+def yt_search(query):
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
+        with yt_dlp.YoutubeDL(ydl_opts({"extract_flat": True})) as ydl:
             info = ydl.extract_info("ytsearch5:" + query, download=False)
         for e in info.get("entries", []):
             if e and e.get("id"):
@@ -173,6 +177,15 @@ def yt_search(query):
     except Exception as e:
         print("Search failed:", e, flush=True)
     return None
+
+def download_link(url, folder):
+    opts = ydl_opts({"format": "bestaudio/best",
+                     "outtmpl": os.path.join(folder, "link.%(ext)s")})
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        ydl.download([url])
+    files = glob.glob(os.path.join(folder, "link.*"))
+    if not files: raise RuntimeError("no file downloaded from link")
+    return files[0]
 
 def identify(path, cache_key=""):
     if cache_key and cache_key in CACHE:
@@ -191,7 +204,14 @@ def identify(path, cache_key=""):
 
 async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     remember(update)
-    await update.message.reply_text("ابعت مقطع صوتي أو فيديو من تلاوة، وأنا أجيبلك التلاوة كاملة.")
+    await update.message.reply_text(
+        "أهلًا بيك 🌿\nابعت مقطع صوتي أو فيديو أو لينك من أي موقع، وأنا أجيبلك التلاوة كاملة.")
+
+async def stats(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if ADMIN_ID and update.effective_user.id != ADMIN_ID: return
+    await update.message.reply_text(
+        "📊 الإحصائيات\nالمستخدمين: %d\nالتلاوات المبصّمة: %d\nنتائج محفوظة: %d"
+        % (len(USERS), len(DB), len(CACHE)))
 
 async def handle_media(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     remember(update)
@@ -199,7 +219,7 @@ async def handle_media(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     media = msg.audio or msg.voice or msg.video or msg.document
     if not media: return
     key = getattr(media, "file_unique_id", "") or ""
-    await msg.reply_text("بدوّر على التلاوة...")
+    status = await msg.reply_text("🔍 جاري البحث عن التلاوة...")
     try:
         tg_file = await ctx.bot.get_file(media.file_id)
         with tempfile.TemporaryDirectory() as td:
@@ -207,21 +227,40 @@ async def handle_media(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await tg_file.download_to_drive(path)
             result = await asyncio.to_thread(identify, path, key)
         if result:
-            await msg.reply_text("%s\n%s" % result)
+            await status.edit_text("✅ لقيتها:\n\n%s\n%s" % result)
         else:
-            await msg.reply_text("معرفتش أوصل للتلاوة دي. جرّب مقطع أطول شوية أو أوضح.")
+            await status.edit_text("❌ معرفتش أوصل للتلاوة دي.\nجرّب مقطع أطول شوية أو أوضح.")
     except Exception as e:
         print("Handle failed:", e, flush=True)
-        await msg.reply_text("حصلت مشكلة وأنا بدوّر. جرّب تاني.")
+        await status.edit_text("⚠️ حصلت مشكلة وأنا بدوّر. جرّب تاني.")
 
 async def handle_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     remember(update)
-    await update.message.reply_text("ابعت المقطع الصوتي نفسه وأنا أدوّر عليه.")
+    msg = update.message
+    m = re.search(r"https?://\S+", msg.text or "")
+    if not m:
+        await msg.reply_text("ابعت المقطع الصوتي نفسه أو لينك التلاوة وأنا أدوّر عليه 🔍")
+        return
+    url = m.group(0).rstrip(").,")
+    status = await msg.reply_text("⬇️ جاري تحميل اللينك...")
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            path = await asyncio.to_thread(download_link, url, td)
+            await status.edit_text("🔍 جاري البحث عن التلاوة...")
+            result = await asyncio.to_thread(identify, path, url)
+        if result:
+            await status.edit_text("✅ لقيتها:\n\n%s\n%s" % result)
+        else:
+            await status.edit_text("❌ معرفتش أوصل للتلاوة دي من اللينك.")
+    except Exception as e:
+        print("Link failed:", url, e, flush=True)
+        await status.edit_text("⚠️ معرفتش أنزّل من اللينك ده. اتأكد إنه شغال وجرّب تاني.")
 
 def main():
     if not TOKEN: raise SystemExit("BOT_TOKEN missing")
     app = Application.builder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("stats", stats))
     app.add_handler(MessageHandler(filters.AUDIO | filters.VOICE | filters.VIDEO | filters.Document.ALL, handle_media))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     print("Bot running", flush=True)
