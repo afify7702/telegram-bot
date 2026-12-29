@@ -20,7 +20,7 @@ jobs:
         with:
           deno-version: v2.x
 
-      - run: pip install -U "yt-dlp[default]" librosa imageio-ffmpeg numpy
+      - run: pip install -U "yt-dlp[default]" librosa imageio-ffmpeg numpy python-telegram-bot
 
       - run: |
           unzip -o "fingerprints*.zip" || true
@@ -33,9 +33,27 @@ jobs:
 
       - run: zip -9 fingerprints.zip fingerprints.json
 
+      - name: Build index from scratch
+        env:
+          YT_COOKIES: ${{ secrets.YT_COOKIES }}
+        run: |
+          python - <<'PY'
+          import os, re
+          ck = os.environ.get("YT_COOKIES", "").replace("\\n", "\n").strip()
+          if ck:
+              pattern = r"(#HttpOnly_)?(\.?[\w.-]+\.[a-z]{2,})\s+(TRUE|FALSE)\s+(\S+)\s+(TRUE|FALSE)\s+(\d+)\s+(\S+)\s+(\S+)"
+              lines = [(m.group(1) or "") + "\t".join(m.groups()[1:]) for m in re.finditer(pattern, ck)]
+              with open("cookies.txt", "w", encoding="utf-8") as f:
+                  f.write("# Netscape HTTP Cookie File\n" + "\n".join(lines) + "\n")
+              print("cookies:", len(lines))
+          PY
+          rm -f bot.py/index.npz
+          python -c "import sys; sys.path.insert(0, 'bot.py'); import bot; sys.exit(bot.build_main(['--db', 'fingerprints.json', '--out', 'bot.py/index.npz']))"
+          ls -lh bot.py/index.npz
+
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add fingerprints.zip
-          git diff --cached --quiet || git commit -m "Update fingerprints"
+          git add fingerprints.zip bot.py/index.npz
+          git diff --cached --quiet || git commit -m "Update fingerprints and index"
           git push
