@@ -82,7 +82,6 @@ db = []
 if os.path.exists("fingerprints.json"):
     with open("fingerprints.json", encoding="utf-8") as f:
         db = json.load(f)
-done = {v["youtube_link"] for v in db}
 print(f"هنكمل من {len(db)}")
 
 channel_by_link = {
@@ -92,9 +91,38 @@ channel_by_link = {
 for item in db:
     if not item.get("channel"):
         item["channel"] = channel_by_link.get(item["youtube_link"], "")
+
+def norm_fps(fps):
+    a = np.array(fps)[:, 1:]
+    return a / (np.linalg.norm(a, axis=1, keepdims=True) + 1e-9)
+
+def find_duplicate(new_fps, kept_items, kept_norms):
+    new = norm_fps(new_fps)
+    for item, old in zip(kept_items, kept_norms):
+        sims = new @ old.T
+        if (sims.max(axis=1) > 0.99).mean() > 0.8:
+            return item["title"]
+    return None
+
+print("بفلتر المكرر...", flush=True)
+db.sort(key=lambda x: 0 if x.get("channel") in MAIN_CHANNELS else 1)
+kept_items = []
+kept_norms = []
+removed = 0
+for item in db:
+    dup = find_duplicate(item["fingerprints"], kept_items, kept_norms)
+    if dup:
+        removed += 1
+        print(f"مكررة هتتشال: {item['title']} (نفس: {dup})", flush=True)
+        continue
+    kept_items.append(item)
+    kept_norms.append(norm_fps(item["fingerprints"]))
+db = kept_items
+print(f"شلت {removed} مكررة، وبقى عندنا {len(db)}", flush=True)
 with open("fingerprints.json", "w", encoding="utf-8") as f:
     json.dump(db, f, ensure_ascii=False)
-print("ضفت القنوات للقديم", flush=True)
+
+done = {v["youtube_link"] for v in db}
 
 SR = 22050
 CHUNK = SR * 10
@@ -122,17 +150,6 @@ def fingerprint_file(path):
     proc.wait()
     return fingerprints
 
-def is_duplicate(new_fps):
-    new = np.array(new_fps)[:, 1:]
-    new = new / (np.linalg.norm(new, axis=1, keepdims=True) + 1e-9)
-    for item in db:
-        old = np.array(item["fingerprints"])[:, 1:]
-        old = old / (np.linalg.norm(old, axis=1, keepdims=True) + 1e-9)
-        sims = new @ old.T
-        if (sims.max(axis=1) > 0.99).mean() > 0.8:
-            return item["title"]
-    return None
-
 for v in videos:
     link = f"https://www.youtube.com/watch?v={v['id']}"
     if link in done:
@@ -158,11 +175,13 @@ for v in videos:
         fingerprints = fingerprint_file(files[0])
         if not fingerprints:
             raise Exception("مفيش بصمات طلعت")
-        dup = None
+        dup = find_duplicate(fingerprints, db, kept_norms)
         if dup:
             print(f"مكررة من: {dup}، هتخطاها", flush=True)
+            done.add(link)
             continue
         db.append({"title": title, "youtube_link": link, "channel": v.get("_channel", ""), "fingerprints": fingerprints})
+        kept_norms.append(norm_fps(fingerprints))
         done.add(link)
         with open("fingerprints.json", "w", encoding="utf-8") as f:
             json.dump(db, f, ensure_ascii=False)
