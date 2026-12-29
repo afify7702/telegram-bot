@@ -7,6 +7,7 @@ for k in list(os.environ):
     if k.startswith("FADEHOST") or k in ("NODE_OPTIONS", "NODE_PATH"):
         del os.environ[k]
 
+ORIGINAL_CHANNEL = "https://www.youtube.com/@mohoobada/videos"
 MAIN_CHANNELS = {
     "https://www.youtube.com/@mohoobada/videos",
     "https://www.youtube.com/@telawaatmoobada/videos",
@@ -104,17 +105,18 @@ def find_duplicate(new_fps, kept_items, kept_norms):
             return item["title"]
     return None
 
-print("بفلتر المكرر...", flush=True)
-db.sort(key=lambda x: 0 if x.get("channel") in MAIN_CHANNELS else 1)
+print("بفلتر المكرر من القنوات التانية بس...", flush=True)
+db.sort(key=lambda x: 0 if x.get("channel") == ORIGINAL_CHANNEL else 1)
 kept_items = []
 kept_norms = []
 removed = 0
 for item in db:
-    dup = find_duplicate(item["fingerprints"], kept_items, kept_norms)
-    if dup:
-        removed += 1
-        print(f"مكررة هتتشال: {item['title']} (نفس: {dup})", flush=True)
-        continue
+    if item.get("channel") != ORIGINAL_CHANNEL:
+        dup = find_duplicate(item["fingerprints"], kept_items, kept_norms)
+        if dup:
+            removed += 1
+            print(f"مكررة هتتشال: {item['title']} (نفس: {dup})", flush=True)
+            continue
     kept_items.append(item)
     kept_norms.append(norm_fps(item["fingerprints"]))
 db = kept_items
@@ -175,11 +177,12 @@ for v in videos:
         fingerprints = fingerprint_file(files[0])
         if not fingerprints:
             raise Exception("مفيش بصمات طلعت")
-        dup = find_duplicate(fingerprints, db, kept_norms)
-        if dup:
-            print(f"مكررة من: {dup}، هتخطاها", flush=True)
-            done.add(link)
-            continue
+        if v.get("_channel") != ORIGINAL_CHANNEL:
+            dup = find_duplicate(fingerprints, db, kept_norms)
+            if dup:
+                print(f"مكررة من: {dup}، هتخطاها", flush=True)
+                done.add(link)
+                continue
         db.append({"title": title, "youtube_link": link, "channel": v.get("_channel", ""), "fingerprints": fingerprints})
         kept_norms.append(norm_fps(fingerprints))
         done.add(link)
