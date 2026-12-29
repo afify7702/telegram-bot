@@ -1,27 +1,38 @@
 name: Build fingerprints
-on: workflow_dispatch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
+
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - run: pip install "yt-dlp[default]" librosa imageio-ffmpeg numpy
-      - run: |
-          unzip -o *.zip
-          mv fingerprints*.json fingerprints.json
-          ls -lh
+
+      - run: pip install -U "yt-dlp[default]" librosa imageio-ffmpeg numpy
+
+      - run: unzip -o fingerprints*.zip || true
+
       - run: python build_db.py
         env:
           YT_COOKIES: ${{ secrets.YT_COOKIES }}
+
       - run: zip -9 fingerprints.zip fingerprints.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: fingerprints
-          path: fingerprints.zip
+
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add fingerprints.zip
+          git diff --cached --quiet || git commit -m "Update fingerprints"
+          git push
