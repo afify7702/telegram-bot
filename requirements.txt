@@ -6,3 +6,5 @@ soundfile
 requests
 imageio-ffmpeg
 telethon
+faster-whisper
+Pillow
