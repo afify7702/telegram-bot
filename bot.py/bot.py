@@ -502,11 +502,16 @@ def identify(path, cache_key=""):
 
 async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     remember(update)
-    await update.message.reply_text("أهلاً بيك في بوت الشيخ محمد عبادة")
+    await update.message.reply_text(
+        "أهلاً بيك في بوت الشيخ محمد عبادة\n\n"
+        "ابعت المقطع الصوتي نفسه أو لينك التلاوة وأنا أدوّر عليه 🔍"
+    )
 
 async def stats(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    if ADMIN_ID and update.effective_user.id != ADMIN_ID: return
-    await update.message.reply_text("عدد المستخدمين: %d" % len(USERS))
+    remember(update)
+    if ADMIN_ID and update.effective_user.id != ADMIN_ID:
+        return
+    await update.message.reply_text("عدد المستخدمين كلهم: %d" % len(USERS))
 
 async def handle_media(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     remember(update)
