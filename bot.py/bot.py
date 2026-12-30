@@ -3,7 +3,7 @@ import yt_dlp
 from yt_dlp.utils import download_range_func
 import librosa
 import numpy as np
-from telegram import Update
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 
 try:
@@ -26,6 +26,7 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 USERS_FILE = "/data/users.json" if os.path.isdir("/data") else "users.json"
 CACHE_FILE = "/data/cache.json" if os.path.isdir("/data") else "cache.json"
 LAST_RANKED = []
+CHANNEL_URL = "https://www.youtube.com/@mohoobada"
 
 try:
     with open(USERS_FILE, encoding="utf-8") as f: USERS = set(json.load(f))
@@ -63,10 +64,28 @@ def shown_score(score, second):
         return min(99.99, 98 + (score - 0.55) * 4 + gap * 10)
     return min(96.99, 95 + max(0, score - 0.30) * 6 + max(0, gap) * 10)
 
+def timed_link(link, start):
+    start = int(start or 0)
+    if start <= 0 or "youtu" not in link:
+        return link
+    return link + ("&" if "?" in link else "?") + "t=%ds" % start
+
 def format_result(result):
-    if len(result) >= 3 and result[2]:
-        return "✅ لقيتها:\n\n%s\nنسبة التطابق: %.2f%%\n%s" % (result[0], result[2], result[1])
-    return "✅ لقيتها:\n\n%s\n%s" % (result[0], result[1])
+    title, link = result[0], result[1]
+    start = int(result[3]) if len(result) > 3 and result[3] else 0
+    text = "✅ لقيتها:\n\n%s\n" % title
+    if start > 0:
+        text += "\n⏱️ المقطع بيبدأ عند %d:%02d من التلاوة الكاملة\n" % (start // 60, start % 60)
+    text += "\n🔗 رابط التلاوة:\n%s\n\n📺 قناة الشيخ الرسمية:\n%s" % (
+        timed_link(link, start), CHANNEL_URL)
+    return text
+
+def result_markup(result):
+    start = int(result[3]) if len(result) > 3 and result[3] else 0
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("▶️ التلاوة الكاملة", url=timed_link(result[1], start)),
+        InlineKeyboardButton("📺 قناة الشيخ الرسمية", url=CHANNEL_URL),
+    ]])
 
 def cache_key_for_url(url):
     u = url.strip()
@@ -346,34 +365,36 @@ def score_all(fps, candidates=None):
 def find_match(sets):
     global LAST_RANKED
     if not DB_NORM:
-        return None, "", 0, 0
+        return None, "", 0, 0, 0
     coarse = score_all(sets[len(sets) // 2])
     candidates = [idx for idx, _ in
                   sorted(coarse.items(), key=lambda x: x[1][0], reverse=True)[:20]]
     print("Candidates:", len(candidates), flush=True)
     best = {}
-    for fps in sets:
+    for i, fps in enumerate(sets):
+        offset = [0, 0.5, 1.0, 1.5, 2.0][i]
         for idx, (s, pos) in score_all(fps, candidates).items():
-            if idx not in best or s > best[idx]:
-                best[idx] = s
+            if idx not in best or s > best[idx][0]:
+                best[idx] = (s, max(0, int(pos * 5 - offset)))
     ranked = sorted(best.items(),
-                    key=lambda x: x[1] - 0.03 * tier_of(DB_NORM[x[0]][3]),
+                    key=lambda x: x[1][0] - 0.03 * tier_of(DB_NORM[x[0]][3]),
                     reverse=True)
-    LAST_RANKED = [(DB_NORM[idx][2], DB_NORM[idx][3], s) for idx, s in ranked]
-    for link, title, s in LAST_RANKED[:5]:
-        print("RANK", round(s, 4), "tier", tier_of(title), title, flush=True)
+    LAST_RANKED = [(DB_NORM[idx][2], DB_NORM[idx][3], s, start)
+                   for idx, (s, start) in ranked]
+    for link, title, s, start in LAST_RANKED[:5]:
+        print("RANK", round(s, 4), "at", start, "tier", tier_of(title), title, flush=True)
     if not ranked:
-        return None, "", 0, 0
-    top_idx, top_score = ranked[0]
-    second_score = ranked[1][1] if len(ranked) > 1 else 0
+        return None, "", 0, 0, 0
+    top_idx, (top_score, top_start) = ranked[0]
+    second_score = ranked[1][1][0] if len(ranked) > 1 else 0
     print("full", round(top_score, 4), "second", round(second_score, 4), DB_NORM[top_idx][3], flush=True)
     if top_score >= 0.75:
-        close = [idx for idx, s in ranked if s >= top_score - 0.03]
+        close = [idx for idx, (s, _) in ranked if s >= top_score - 0.03]
         chosen = min(close, key=lambda i: (tier_of(DB_NORM[i][3]), i))
         print("chosen:", chosen, DB_NORM[chosen][3], flush=True)
-        return DB_NORM[chosen][2], DB_NORM[chosen][3], top_score, second_score
+        return DB_NORM[chosen][2], DB_NORM[chosen][3], top_score, second_score, best[chosen][1]
     if top_score > 0.55 and top_score - second_score >= 0.03:
-        return DB_NORM[top_idx][2], DB_NORM[top_idx][3], top_score, second_score
+        return DB_NORM[top_idx][2], DB_NORM[top_idx][3], top_score, second_score, top_start
     print("doubt, voting...", flush=True)
     windows = []
     for fps in sets[::2]:
@@ -399,21 +420,22 @@ def find_match(sets):
     for idx, p in vote[:5]:
         print("VOTE", round(p, 2), DB_NORM[idx][3], flush=True)
     if not vote:
-        return None, "", 0, 0
+        return None, "", 0, 0, 0
     win_idx, win_points = vote[0]
     second_points = vote[1][1] if len(vote) > 1 else 0
     ratio = win_points / max(second_points, 0.01)
-    close = [idx for idx, p in vote if p >= win_points / 1.10 and best.get(idx, 0) >= best.get(win_idx, 0) - 0.03]
+    close = [idx for idx, p in vote if p >= win_points / 1.10
+             and best.get(idx, (0, 0))[0] >= best.get(win_idx, (0, 0))[0] - 0.03]
     if close:
         win_idx = min(close, key=lambda i: (tier_of(DB_NORM[i][3]), i))
     link, title = DB_NORM[win_idx][2], DB_NORM[win_idx][3]
-    full = best.get(win_idx, 0)
-    print("winner", title, "ratio", round(ratio, 3), "full", round(full, 4), flush=True)
+    full, start_sec = best.get(win_idx, (0, 0))
+    print("winner", title, "ratio", round(ratio, 3), "full", round(full, 4), "at", start_sec, flush=True)
     if full >= 0.75 or (ratio >= 1.20 and full >= 0.35):
         score = max(full, 0.62 + min(0.30, ratio - 1.20))
-        return link, title, score, score - 0.05
+        return link, title, score, score - 0.05, start_sec
     print("Not in DB", flush=True)
-    return None, "", full, full
+    return None, "", full, full, 0
 
 def match_engine(src):
     with tempfile.TemporaryDirectory() as folder:
@@ -482,16 +504,16 @@ def identify(path, cache_key=""):
     found = None
     try: found = match_engine(path)
     except Exception as e: print("Match failed:", e, flush=True)
-    result = (found[1], found[0], shown_score(found[2], found[3])) if found and found[0] else None
+    result = (found[1], found[0], shown_score(found[2], found[3]), found[4]) if found and found[0] else None
     score = found[2] if found else 0
     if result:
         surah = detect_surah(path)
         if surah and clean_ar(surah) not in clean_ar(result[0]) and tier_of(result[0]) == 0:
             print("Surah mismatch, title=%s heard=%s" % (result[0][:60], surah), flush=True)
             alt = None
-            for link, title, s in LAST_RANKED:
+            for link, title, s, start in LAST_RANKED:
                 if clean_ar(surah) in clean_ar(title) and s >= 0.35 and s >= score - 0.20:
-                    alt = (title, link, shown_score(s, s - 0.05))
+                    alt = (title, link, shown_score(s, s - 0.05), start)
                     print("Surah alternative:", round(s, 4), title, flush=True)
                     break
             if not alt:
@@ -520,7 +542,8 @@ async def handle_media(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not media: return
     key = getattr(media, "file_unique_id", "") or ""
     if key and "v3:" + key in CACHE:
-        await msg.reply_text(format_result(CACHE["v3:" + key]))
+        await msg.reply_text(format_result(CACHE["v3:" + key]),
+                             reply_markup=result_markup(CACHE["v3:" + key]))
         return
     size = getattr(media, "file_size", 0) or 0
     print("Received media MB:", round(size / 1000000, 1), flush=True)
@@ -538,7 +561,8 @@ async def handle_media(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 await tg_file.download_to_drive(path)
             result = await asyncio.to_thread(identify, path, key)
         if result:
-            await status.edit_text(format_result(result))
+            await status.edit_text(format_result(result),
+                                   reply_markup=result_markup(result))
         else:
             await status.edit_text("لم أجد هذه التلاوة في قناة الشيخ")
     except Exception as e:
@@ -555,7 +579,8 @@ async def handle_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     url = m.group(0).rstrip(").,")
     key = cache_key_for_url(url)
     if key and "v3:" + key in CACHE:
-        await msg.reply_text(format_result(CACHE["v3:" + key]))
+        await msg.reply_text(format_result(CACHE["v3:" + key]),
+                             reply_markup=result_markup(CACHE["v3:" + key]))
         return
     status = await msg.reply_text("جاري البحث... 🔍")
     try:
@@ -563,7 +588,8 @@ async def handle_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             path = await asyncio.to_thread(download_link, url, td)
             result = await asyncio.to_thread(identify, path, key)
         if result:
-            await status.edit_text(format_result(result))
+            await status.edit_text(format_result(result),
+                                   reply_markup=result_markup(result))
         else:
             await status.edit_text("لم أجد هذه التلاوة في قناة الشيخ")
     except Exception as e:
