@@ -9,3 +9,4 @@ static-ffmpeg
 pytesseract
 Pillow
 py7zr
+telethon
