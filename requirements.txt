@@ -1,10 +1,11 @@
-python-telegram-bot
-yt-dlp[default]
-librosa
 numpy
-soundfile
 requests
-imageio-ffmpeg
-telethon
+yt-dlp
 faster-whisper
+rapidocr-onnxruntime
+opencv-python-headless
+imageio-ffmpeg
+static-ffmpeg
+pytesseract
 Pillow
+py7zr
