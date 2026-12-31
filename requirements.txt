@@ -1,11 +1,5 @@
 numpy
-requests
 yt-dlp
-rapidocr-onnxruntime
-opencv-python-headless
 imageio-ffmpeg
-static-ffmpeg
-pytesseract
-Pillow
-py7zr
+python-telegram-bot
 telethon
