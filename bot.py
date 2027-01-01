@@ -30,7 +30,7 @@ try:
 except Exception: USERS = set()
 try:
     with open(CACHE_FILE, encoding="utf-8") as f:
-        CACHE = {k: v for k, v in json.load(f).items() if k.startswith("v3:")}
+        CACHE = {k: v for k, v in json.load(f).items() if k.startswith("v4:")}
 except Exception: CACHE = {}
 
 SURAHS = ["الفاتحة","البقرة","آل عمران","النساء","المائدة","الأنعام","الأعراف","الأنفال","التوبة","يونس","هود","يوسف","الرعد","إبراهيم","الحجر","النحل","الإسراء","الكهف","مريم","طه","الأنبياء","الحج","المؤمنون","النور","الفرقان","الشعراء","النمل","القصص","العنكبوت","الروم","لقمان","السجدة","الأحزاب","سبأ","فاطر","يس","الصافات","ص","الزمر","غافر","فصلت","الشورى","الزخرف","الدخان","الجاثية","الأحقاف","محمد","الفتح","الحجرات","ق","الذاريات","الطور","النجم","القمر","الرحمن","الواقعة","الحديد","المجادلة","الحشر","الممتحنة","الصف","الجمعة","المنافقون","التغابن","الطلاق","التحريم","الملك","القلم","الحاقة","المعارج","نوح","الجن","المزمل","المدثر","القيامة","الإنسان","المرسلات","النبأ","النازعات","عبس","التكوير","الانفطار","المطففين","الانشقاق","البروج","الطارق","الأعلى","الغاشية","الفجر","البلد","الشمس","الليل","الضحى","الشرح","التين","العلق","القدر","البينة","الزلزلة","العاديات","القارعة","التكاثر","العصر","الهمزة","الفيل","قريش","الماعون","الكوثر","الكافرون","النصر","المسد","الإخلاص","الفلق","الناس"]
@@ -407,7 +407,7 @@ def find_match(sets):
     link, title = DB_NORM[win_idx][2], DB_NORM[win_idx][3]
     full, start_sec = best.get(win_idx, (0, 0))
     print("winner", title, "ratio", round(ratio, 3), "full", round(full, 4), "at", start_sec, flush=True)
-    if full >= 0.75 or (ratio >= 1.20 and full >= 0.35):
+    if full >= 0.75 or (ratio >= 1.60 and full >= 0.45):
         score = max(full, 0.62 + min(0.30, ratio - 1.20))
         return link, title, score, score - 0.05, start_sec
     print("Not in DB", flush=True)
@@ -466,7 +466,7 @@ def download_link_ytdlp(url, folder):
     return files[0]
 
 def identify(path, cache_key=""):
-    key = "v3:" + cache_key if cache_key else ""
+    key = "v4:" + cache_key if cache_key else ""
     if key and key in CACHE:
         print("Cache hit", flush=True); return tuple(CACHE[key])
     found = None
@@ -504,9 +504,9 @@ async def handle_media(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     media = msg.audio or msg.voice or msg.video or msg.video_note or msg.document
     if not media: return
     key = getattr(media, "file_unique_id", "") or ""
-    if key and "v3:" + key in CACHE:
-        await msg.reply_text(format_result(CACHE["v3:" + key]),
-                             reply_markup=result_markup(CACHE["v3:" + key])); return
+    if key and "v4:" + key in CACHE:
+        await msg.reply_text(format_result(CACHE["v4:" + key]),
+                             reply_markup=result_markup(CACHE["v4:" + key])); return
     size = getattr(media, "file_size", 0) or 0
     print("Received media MB:", round(size / 1000000, 1), flush=True)
     status = await msg.reply_text("جاري البحث... 🔍")
@@ -536,9 +536,9 @@ async def handle_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text("ابعت المقطع الصوتي نفسه أو لينك التلاوة وأنا أدوّر عليه 🔍"); return
     url = m.group(0).rstrip(").,")
     key = cache_key_for_url(url)
-    if key and "v3:" + key in CACHE:
-        await msg.reply_text(format_result(CACHE["v3:" + key]),
-                             reply_markup=result_markup(CACHE["v3:" + key])); return
+    if key and "v4:" + key in CACHE:
+        await msg.reply_text(format_result(CACHE["v4:" + key]),
+                             reply_markup=result_markup(CACHE["v4:" + key])); return
     status = await msg.reply_text("جاري البحث... 🔍")
     try:
         with tempfile.TemporaryDirectory() as td:
