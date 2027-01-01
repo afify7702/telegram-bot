@@ -443,14 +443,15 @@ def cookies_path():
 
 def ydl_opts(extra=None):
     opts = {"quiet": True, "no_warnings": True, "noplaylist": True,
-            "socket_timeout": 30, "retries": 3, "ffmpeg_location": FFMPEG}
+            "socket_timeout": 30, "retries": 3, "ffmpeg_location": FFMPEG,
+            "extractor_args": {"youtube": {"player_client": ["android", "ios", "web"]}}}
     c = cookies_path()
     if c: opts["cookiefile"] = c
     if extra: opts.update(extra)
     return opts
 
 def download_link_ytdlp(url, folder):
-    base = {"format": "worst[height<=360]/worstvideo[height<=360]+worstaudio/worst",
+    base = {"format": "worst[height<=360]/worstaudio/bestaudio/worst/best",
             "outtmpl": os.path.join(folder, "link.%(ext)s")}
     try:
         opts = ydl_opts(dict(base, download_ranges=download_range_func(None, [(0, 60)]),
