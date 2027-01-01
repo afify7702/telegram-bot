@@ -1,5 +1,5 @@
-numpy
-yt-dlp
-imageio-ffmpeg
-python-telegram-bot
-telethon
+numpy>=1.26
+yt-dlp>=2025.01.01
+imageio-ffmpeg>=0.5.1
+python-telegram-bot>=21.0
+telethon>=1.36
