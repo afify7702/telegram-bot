@@ -444,7 +444,7 @@ def cookies_path():
 def ydl_opts(extra=None):
     opts = {"quiet": True, "no_warnings": True, "noplaylist": True,
             "socket_timeout": 30, "retries": 3, "ffmpeg_location": FFMPEG,
-            "extractor_args": {"youtube": {"player_client": ["android", "ios", "web"]}}}
+            "extractor_args": {"youtube": {"player_client": ["tv", "web_safari", "mweb"]}}}
     c = cookies_path()
     if c: opts["cookiefile"] = c
     if extra: opts.update(extra)
