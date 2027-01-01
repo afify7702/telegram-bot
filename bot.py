@@ -355,7 +355,7 @@ def find_match(sets):
     global LAST_RANKED
     if not DB_NORM: return None, "", 0, 0, 0
     coarse = score_all(sets[len(sets) // 2])
-    candidates = [idx for idx, _ in sorted(coarse.items(), key=lambda x: x[1][0], reverse=True)[:20]]
+    candidates = [idx for idx, _ in sorted(coarse.items(), key=lambda x: x[1][0], reverse=True)[:10]]
     print("Candidates:", len(candidates), flush=True)
     best = {}
     for i, fps in enumerate(sets):
@@ -420,7 +420,7 @@ def match_engine(src):
         print("Time fingerprint:", round(time.time() - t0, 1), flush=True)
         t0 = time.time(); best = find_match(sets)
         print("Time match:", round(time.time() - t0, 1), flush=True)
-        if best[0] and best[2] >= 0.75: return best
+        if best[0] and best[2] >= 0.62: return best
         print("Trying echo filter...", flush=True)
         try:
             filtered = to_wav(src, folder, "filtered.wav",
@@ -474,7 +474,7 @@ def identify(path, cache_key=""):
     result = (found[1], found[0], shown_score(found[2], found[3]), found[4]) if found and found[0] else None
     score = found[2] if found else 0
     if result:
-        surah = detect_surah(path)
+        surah = detect_surah(path) if score < 0.85 else ""
         if surah and clean_ar(surah) not in clean_ar(result[0]) and tier_of(result[0]) == 0:
             print("Surah mismatch, title=%s heard=%s" % (result[0][:60], surah), flush=True)
             alt = None
