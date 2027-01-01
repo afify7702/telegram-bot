@@ -271,15 +271,17 @@ def to_wav(src, folder, name="audio.wav", audio_filter=None):
 
 def _mel_filterbank(sr=SR, n_fft=2048, n_mels=128):
     def hz_to_mel(f):
-        f = np.asarray(f, dtype=np.float64); mel = f / (200.0 / 3.0)
+        f = np.atleast_1d(np.asarray(f, dtype=np.float64)).copy()
+        mel = f / (200.0 / 3.0)
         log = f >= 1000.0
         mel[log] = 15.0 + np.log(f[log] / 1000.0) / (np.log(6.4) / 27.0)
-        return mel
+        return mel[0] if mel.size == 1 else mel
     def mel_to_hz(m):
-        m = np.asarray(m, dtype=np.float64); f = m * (200.0 / 3.0)
+        m = np.atleast_1d(np.asarray(m, dtype=np.float64)).copy()
+        f = m * (200.0 / 3.0)
         log = m >= 15.0
         f[log] = 1000.0 * np.exp((np.log(6.4) / 27.0) * (m[log] - 15.0))
-        return f
+        return f[0] if f.size == 1 else f
     fft_freqs = np.linspace(0, sr / 2.0, n_fft // 2 + 1)
     mel_pts = mel_to_hz(np.linspace(hz_to_mel(0), hz_to_mel(sr / 2.0), n_mels + 2))
     fb = np.zeros((n_mels, len(fft_freqs)))
